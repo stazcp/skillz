@@ -65,7 +65,7 @@ an early-access part of Claude Code that can change between releases.
 
 ## What turns the row on and off
 
-- On: `/orc`, the orc skill loading by itself, `claude --agent orc:orchestrator`,
+- On: `/orc`, the orc skill loading by itself (orc starts every session off, and the agent turns it on when the work needs it), `claude --agent orc:orchestrator`,
   or any `orc:tier-*` agent the main conversation starts.
 - Off: `/clear` or resuming another conversation, unless the session runs as
   the orchestrator. Either also forgets the agents and the session's totals.

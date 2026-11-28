@@ -7,7 +7,9 @@ description: >-
   to a tier agent or a Workflow under a return contract, costly-mistake work
   gets a refuter;
   routes silently, asks only for costly or ambiguous choices, and hands off on
-  demand
+  demand. Every session starts with it off; load it when the user asks ("orc
+  on", "/orc"), or yourself when the work ahead is heavy gathering, many
+  independent items or clearly long, never after the user said "orc off"
 ---
 
 # orc
@@ -39,6 +41,8 @@ one line saying orc routing is on, and the answer follows in that same
 message: not before the Read, not in a message of its own (with no task
 given, that line is the whole reply). This line is the
 one exception to saying nothing about routing when everything was inline.
+If you turned it on yourself, not at the user's request, the line also says
+why in a few words and that "orc off" turns it back off.
 
 `/orc <task>` turns routing on and routes that task by the test, no question.
 If you already have what it needs (an answer, a draft, a decision, a push,
@@ -53,7 +57,9 @@ authorization, the first dispatch on a model stronger than the session's, or
 a shape that could go either way where the difference matters.
 
 "orc off" ends it: say so in one line and behave as a plain session for the
-rest of the session. "orc on" restores it. Nothing persists; a new session
-starts plain.
+rest of the session. "orc on" restores it, and after "orc off" only the user
+does: never turn it back on yourself. Nothing persists; a new session starts
+with orc loaded but off, by the plugin's session-start note
+(`../../hooks/standby.md`), until the user or you turn it on.
 
 `claude --agent orc:orchestrator` at the shell is the same thing from the first turn.

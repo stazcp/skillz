@@ -75,12 +75,15 @@ also ask for a handoff at any time: "hand this off", "send it to tier-fast",
 
 | | |
 |---|---|
-| `/orc` | Turn handoffs on for this session |
+| (nothing) | Every session starts with orc loaded but off. The agent turns it on by itself when the work ahead is heavy gathering, many independent items or clearly long, and says so in one line |
+| `/orc` or `orc on` | Turn handoffs on for this session yourself |
 | `/orc <task>` | Get handoff options for one task right away |
-| `orc off` | Back to a plain session |
+| `orc off` | Back to a plain session; the agent won't turn it on again, only you |
 | `claude --agent orc:orchestrator` | Handoffs on from the first turn, for the whole session |
 
-`/orc` is the easy way to try it, because nothing changes until you ask.
+A session-start hook adds a short note to every new session saying orc is
+there and off, and when to turn it on; the routing rules themselves load only
+once it is on, so a session that never needs it pays a few lines of context.
 `--agent orc:orchestrator` puts the rules in the system prompt, so they hold better
 over long sessions.
 
