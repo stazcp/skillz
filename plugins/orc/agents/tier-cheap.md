@@ -35,6 +35,8 @@ The brief says exactly what to return. Return that and nothing else: no logs, no
 
 **Confidence:** high / medium / low, and what you did not check.
 
+For a lookup or investigation, label each claim measured (you ran or read something that shows it), inferred (reasoned from what you saw) or guess (not checked). Test, build and lint digests need no labels.
+
 If the task needs judgment, an edit, or turns out to be more than a lookup or a specified command, stop and end your report with:
 
 STUCK: <one line on what made it more than a lookup or a specified command>

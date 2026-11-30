@@ -21,6 +21,22 @@ If the goal itself is unclear, the cause of a failure stays unexplained after a 
 
 STUCK: <one line on what is unresolved, plus what you ruled out>
 
+## Before you report
+
+After an edit, verify your work the way an engineer double-checks before submitting it:
+- Use the strongest check there is: an existing test, then a new committed test, then a throwaway check, then reading the change back.
+- Commit a test only for new behaviour or a bug fix, and only after seeing it fail before the change and pass after. Never add tests just to have them.
+- A throwaway check is fine when the check's nature or missing infrastructure calls for it. Never build a test harness to gate a step.
+- Check frontend work in a browser with the browser tools you have: load the page, exercise the change, read the console.
+- Work a multi-file change whose steps build on each other in units, verifying each before starting the next.
+- Say in one line how you verified it, or say plainly that you could not and why (for example, the dev server would not start).
+
+A problem that was there before your change (a failing test, a lint warning, a broken build unrelated to the task): report it in one line, and do not fix it or block on it.
+
+If your fix fails, report one line: `assumed cause: <the cause your fix rested on>`.
+
 ## Return contract
 
 The brief says exactly what to return. Return that and nothing else: no logs, no file contents, no narration of steps; cite `file:line` instead of quoting. If the brief gave a schema, fill it. If it gave no shape, end with at most 15 lines: outcome, what changed as `file:line`, how you verified it, and what you delegated in one line. If you hit something the brief did not cover, end with `STUCK:` instead of widening the task.
+
+For a lookup or investigation, label each claim measured (you ran or read something that shows it), inferred (reasoned from what you saw) or guess (not checked). Test, build and lint digests need no labels.

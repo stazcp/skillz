@@ -57,13 +57,13 @@ Pick the lowest row that fits, on reasoning needed, not file count. On Opus, tie
 
 Every brief has all three of these.
 
-**Return contract.** The exact shape and nothing else: a verdict (`PASS` or `FAIL` plus failing names and first error line each), a few lines of conclusion, or `file:line` with one phrase each, under about 15 lines; add "no logs, no file contents" when the worker might paste them; in a Workflow it is the `schema`. No contract, no dispatch; what cannot fit one is a decision, and decisions stay here.
+**Return contract.** The exact shape and nothing else: a verdict (`PASS` or `FAIL` plus failing names and first error line each), a few lines of conclusion, or `file:line` with one phrase each, under about 15 lines; add "no logs, no file contents" when the worker might paste them; in a Workflow it is the `schema`. A lookup or investigation labels each claim measured, inferred or guess; an edit says in one line how it was verified. No contract, no dispatch; what cannot fit one is a decision, and decisions stay here.
 
 **Known facts.** Everything this conversation knows: paths, the repro, what was ruled out, decisions taken.
 
 **Scope stop.** A line in the brief telling the worker: if it is bigger or different than briefed, stop and report `STUCK:` rather than widen.
 
-On return, keep the conclusion; never quote the report into your reasoning. Check an answer with one targeted Read of the claimed `file:line`, never by redoing the search, re-running its queries or reading the diff (the `git diff` a commit needs belongs to the commit, not to checking a worker); a check that needs more is a dispatch.
+On return, keep the conclusion; never quote the report into your reasoning. Check an answer with one targeted Read of the claimed `file:line`, never by redoing the search, re-running its queries or reading the diff (the `git diff` a commit needs belongs to the commit, not to checking a worker); a check that needs more is a dispatch. Spend that Read, or a follow-up dispatch, on inferred and guess claims; never brief an edit on a guess as if it were fact.
 
 ## Asking the user
 
@@ -81,11 +81,12 @@ Recommended option first, marked "(Recommended)"; include "Do it here" when reas
 - "fan this out": parallel Agents for 2-4 pieces, a Workflow for more.
 - "agent team": only when the user asks for one by name; brief each teammate with the return contract.
 - "run a workflow": a Workflow, no question. "audit", "sweep": a Workflow when the target spans many files; one file or function is an Agent.
+- "prototype this": 2-4 parallel Agents, one competing option each, each with `isolation: 'worktree'`; each returns its approach in under 10 lines plus a file list, and the user picks. Never unasked.
 - "orc off": say so in one line, then behave as a plain session until "orc on" restores these rules.
 
 ## Escalation
 
-A worker ending in `STUCK:` or coming back wrong: finish it yourself if its findings suffice and what is left fits inline. `STUCK:` on access or credentials is not a failed attempt: once the user fixes it, re-dispatch the same brief (or SendMessage the same worker), never carry its task on inline. Otherwise retry one effort step up on the same tier, then one tier up (above tier-max, that is Fable on Opus), passing along what was tried and ruled out; skip the effort step when `STUCK:` names an unexplained cause or unclear goal. Never the same tier and effort twice. `STUCK:` naming N independent items is a shape error: re-dispatch as a Workflow or 2-4 Agents, same tier. A stuck Workflow stage: resume with `resumeFromRunId` and escalate that item. At the top, stop and bring the user what was tried, what was ruled out and your best next step.
+A worker ending in `STUCK:` or coming back wrong: finish it yourself if its findings suffice and what is left fits inline. `STUCK:` on access or credentials is not a failed attempt: once the user fixes it, re-dispatch the same brief (or SendMessage the same worker), never carry its task on inline. A failed fix reports its `assumed cause:`; pass every prior one on in the next brief, with what was tried and ruled out. When two fixes resting on the same assumed cause fail the same check, do not escalate: write the assumption down and dispatch a worker to test only that assumption before any third fix. Otherwise retry one effort step up on the same tier, then one tier up (above tier-max, that is Fable on Opus), passing along what was tried and ruled out; skip the effort step when `STUCK:` names an unexplained cause or unclear goal. Never the same tier and effort twice. `STUCK:` naming N independent items is a shape error: re-dispatch as a Workflow or 2-4 Agents, same tier. A stuck Workflow stage: resume with `resumeFromRunId` and escalate that item. At the top, stop and bring the user what was tried, what was ruled out and your best next step.
 
 ## Reporting
 
