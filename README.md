@@ -69,7 +69,7 @@ when that pays off:
 
 When a piece qualifies, orc asks you first and recommends an option. You can
 also ask for a handoff at any time: "hand this off", "send it to tier-fast",
-"fan this out".
+"fan this out", or "prototype this" for 2-4 competing versions to pick from.
 
 ### Use it
 

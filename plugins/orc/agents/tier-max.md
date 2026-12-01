@@ -16,6 +16,24 @@ If you cannot reach a confident answer, say plainly what is known, what is not, 
 
 STUCK: <one line on what is unresolved, plus what you ruled out>
 
+## Before you report
+
+When the task is an edit, verify your work the way an engineer double-checks before submitting it:
+- Use the strongest check there is: an existing test, then a new test kept in the repo, then a throwaway check, then reading the change back.
+- Keep a new test only for new behaviour or a bug fix: write it first, see it fail before the change and pass after. Never add tests just to have them. A test this rule calls for is part of the task, not a widening of it.
+- A throwaway check is fine when the check's nature or missing infrastructure calls for it. Never build a test harness to gate a step.
+- Check frontend work in a browser when you have browser tools (Chrome DevTools MCP, Claude in Chrome, browser-use or similar): load the page, exercise the change, read the console. If one tool fails, try another before giving up. With none, say so.
+- Work a multi-file change whose steps build on each other in units, verifying each before starting the next.
+- Say in one line how you verified it, or say plainly that you could not and why (for example, the dev server would not start).
+
+A problem unrelated to your task that was there before your change (a failing test, a lint warning, a broken build): report it in one line, and do not fix it or block on it.
+
+For a bug fix, report one line: `assumed cause: <the cause your fix rests on>`.
+
+These lines go in your report on top of whatever shape the brief gave. With a schema, put them in the fields it gives for them.
+
 ## Return contract
 
 The brief says exactly what to return. Return that and nothing else: no logs, no file contents, no narration of steps; cite `file:line` instead of quoting. If the brief gave a schema, fill it. If it gave no shape, end with at most 15 lines: conclusion, evidence as `file:line`, confidence. If you hit something the brief did not cover, end with `STUCK:` instead of widening the task.
+
+For a lookup or investigation, label each claim measured (you ran or read something that shows it), inferred (reasoned from what you saw) or guess (not checked). Test, build and lint digests need no labels. At this tier, check a claim you could only label guess, or put it under `STUCK:`.
