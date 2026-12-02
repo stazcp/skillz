@@ -20,6 +20,7 @@ except where the table says so.
 | [standup](#standup) | A Yesterday / Today / Blockers report from your real GitHub activity |
 | [coach](#coach) | A career coach with memory, kept in your brain vault (needs brain) |
 | [pulse](#pulse) | A boxed status board in the terminal for multi-step work |
+| [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 
 With orc and orc-ledger installed, the prompt shows what is out right now:
 
@@ -39,6 +40,7 @@ With orc and orc-ledger installed, the prompt shows what is out right now:
 /plugin install standup@staz
 /plugin install coach@staz
 /plugin install pulse@staz
+/plugin install verify@staz
 ```
 
 Or, from a checkout of this repo, install them all in one go:
@@ -275,6 +277,33 @@ and detail only when you ask for a row.
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
 ```
+
+## verify
+
+`/verify:verify` checks the change you have now, once, the way an engineer
+double-checks before submitting: the uncommitted work, or with a clean tree
+the branch's diff against the default branch; `/verify:verify <path | range | PR>`
+names something else. Type the plugin prefix: a bare `/verify` runs the
+`verify` skill built into Claude Code, not this one. It uses the strongest check there is (an existing test,
+then a new test kept in the repo, then a throwaway check, then reading the
+change back), adds a test only for new behaviour or an untested bug fix, and
+checks frontend changes in a browser when it has browser tools. It never fixes
+the change, commits or pushes, and never touches your files, index, stash or
+branch, not even for a moment; the only thing it leaves behind is a new test file it
+added. A problem that was already there gets one line, not a fix.
+
+The report labels each claim measured, inferred or guess, says what could not
+be verified, and ends with a line other skills can route on:
+
+```text
+VERIFIED: yes | partial | no
+```
+
+`yes` means a passing check exercised the change; `partial`, only weaker
+checks were possible (reading it back alone) or only part of the change was
+exercised; `no`, a check of the target failed (even if another passed) or
+there was nothing to check at all. A commit range or PR that is not the checked-out
+HEAD is read, not run, so it gets at most `partial`.
 
 ## Private settings
 

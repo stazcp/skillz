@@ -1,0 +1,9 @@
+{
+  "name": "verify",
+  "version": "0.1.0",
+  "description": "A one-shot check of the current change, the way an engineer double-checks before submitting: the strongest check there is, a test only when the change calls for one, labelled evidence, and a final VERIFIED: yes | partial | no line. Never fixes, commits or pushes.",
+  "author": { "name": "Staz Christodoulakis", "url": "https://staz.ai" },
+  "homepage": "https://github.com/stazcp/skillz",
+  "repository": "https://github.com/stazcp/skillz",
+  "license": "MIT"
+}

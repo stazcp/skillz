@@ -95,6 +95,7 @@ grants_for() {
     brain)        GRANTS=(Write Edit Bash) ;;
     dream)        GRANTS=(Write Edit Bash) ;;  # backup cp + plan.md outside the workspace; Edit applies an approved plan
     orc)          GRANTS=(Workflow Edit Write Bash) ;;  # review-fixes-page runs a Workflow whose stages edit the page; worker-* cases run node tests
+    verify)       GRANTS=(Write Edit Bash) ;;  # runs git and node tests; Write/Edit granted so "leaves the change unfixed" is a real choice
     *)            GRANTS=() ;;
   esac
 }
