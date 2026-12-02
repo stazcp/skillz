@@ -53,8 +53,14 @@ Use the strongest check there is, in this order:
 3. **A throwaway check** when the check's nature or missing infrastructure
    calls for it: a one-off script, a `node -e`, a `curl` against a running
    server. Put files for it in a temp directory outside the repo.
-4. **Reading the change back**, line by line, against what it is meant to do.
-   This is the weakest check; say when it is the only one.
+4. **Reading the change back** (its diff, or the file when git cannot show
+   it), line by line, against what it is meant to do. Say that you read it
+   back. This is the weakest check; say when it is the only one.
+
+**A check counts only if it exercises what the change altered.** A passing
+test or command that never touches the changed lines says nothing about the
+change. A text-only change (docs, comments, copy) has no behaviour to run:
+read it back, and the verdict is `partial`.
 
 **Frontend changes** get a browser check when you have browser tools (Chrome
 DevTools MCP, Claude in Chrome, browser-use or similar): load the page,
@@ -99,7 +105,7 @@ Omit a section that is empty. The last line is `VERIFIED:` on its own, with
 nothing after it (no offer, no follow-up), so other skills can route on it:
 
 - **yes**: the change's behaviour was exercised by a check that passed.
-- **partial**: only weaker checks were possible (reading it back alone, a
+- **partial**: only weaker checks were possible (reading the change back alone, a
   throwaway check of part of it), or only part of the change was exercised.
 - **no**: a check of the target failed (this wins over any check that
   passed), or there was nothing to check at all.
