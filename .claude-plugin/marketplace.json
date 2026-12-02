@@ -47,6 +47,11 @@
       "name": "pulse",
       "source": "./plugins/pulse",
       "description": "A compact boxed status board in the terminal for multi-step work: what is done, running, blocked, and the one thing that needs you. Replaces long prose progress reports."
+    },
+    {
+      "name": "verify",
+      "source": "./plugins/verify",
+      "description": "A one-shot check of the current change, the way an engineer double-checks before submitting: the strongest check there is, a test only when the change calls for one, labelled evidence, and a final VERIFIED: yes | partial | no line. Never fixes, commits or pushes."
     }
   ]
 }

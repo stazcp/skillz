@@ -19,7 +19,9 @@ to a throwaway vault in the run's temp HOME; its fixture refuses to run against
 a real home directory. dream needs `--allow-tools Write Edit Bash`: Write and
 Bash for its backup and plan under the temp HOME, Edit to apply an approved plan
 (its `apply-after-yes` case replays the approval from `history.jsonl`); its
-fixtures have the same guard.
+fixtures have the same guard. verify needs `--allow-tools Write Edit Bash`:
+Bash to run git and the fixture's node tests, Write and Edit so a case can see
+it leave the change unfixed when it could have edited it.
 
 `scripts/eval-changed.sh` runs the suites of the plugins changed against
 `origin/main` (committed and uncommitted), with those grants, in cheap mode
