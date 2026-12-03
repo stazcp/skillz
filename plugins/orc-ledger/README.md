@@ -80,8 +80,9 @@ handoffs today") and the row stays until you send "orc off" by itself; a tier
 agent starting brings it back.
 
 Only agents the main conversation starts are counted in the row, from the
-moment they have really started until they report back; a workflow's stages on
-a tier count the same way. A tier agent that fans out to other tiers does not
+moment they have really started until they report back; a run resumed later,
+which may report nothing new, until its turn ends. A workflow's stages on a
+tier count the same way. A tier agent that fans out to other tiers does not
 add to the row (its agents show in the tree, nested under it), and neither
 does a dispatch that was refused. Teammates running on a tier are not counted,
 and are not in the tree. A workflow stage whose run is stopped midway stays

@@ -112,6 +112,13 @@ test('the row shows what is out right now, per tier', async ($, on) => {
   }
   expect(await row()).toBe('◆ orc idle')
 
+  // An agent that wakes by itself after its hand-back (its own background work
+  // finished) runs again, and its run ending with no second report is it back.
+  await $.agent.spawn({ ...SPAWN, resume: { agentId: 'a3' } as never })
+  expect(await row()).toBe('◆ orc cheap 1 ● 1 running')
+  await $.turn.complete({ ...TURN, agentId: 'a3' })
+  expect(await row()).toBe('◆ orc idle')
+
   // A tier agent's own turn ending says nothing; the main turn's end does,
   // and the resumed agent was one handoff, not two.
   await $.turn.complete({ ...TURN, agentId: 'a1' })
