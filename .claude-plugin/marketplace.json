@@ -52,6 +52,11 @@
       "name": "verify",
       "source": "./plugins/verify",
       "description": "A one-shot check of the current change, the way an engineer double-checks before submitting: the strongest check there is, a test only when the change calls for one, labelled evidence, and a final VERIFIED: yes | partial | no line. Never fixes, commits or pushes."
+    },
+    {
+      "name": "executioner",
+      "source": "./plugins/executioner",
+      "description": "Executioner: take an issue to a draft PR that CI, the review bot and every reviewer thread have cleared, unattended, with subagents, and come back only when a human is needed. Never merges."
     }
   ]
 }
