@@ -25,7 +25,7 @@ except where the table says so.
 With orc and orc-ledger installed, the prompt shows what is out right now:
 
 ```
-◆ orc  strong 1 · max 2  ● 3 running
+◆ orc  strong 1 · max 2
 ```
 
 ## Install
@@ -118,10 +118,10 @@ bodies, and they keep the item open until you decide.
 
 An optional mod that shows what orc has out right now. While routing is on it
 draws one row above the prompt with the tier agents still running, per tier,
-and `idle` when there are none:
+and nothing when there are none:
 
 ```
-◆ orc  strong 1 · max 2  ● 3 running
+◆ orc  strong 1 · max 2
 ```
 
 `/orc-tree` opens a tree of those agents under the row, nested by who started

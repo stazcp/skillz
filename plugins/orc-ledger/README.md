@@ -5,17 +5,17 @@ tier routing is on, it draws one row above the prompt with the tier agents
 still running, per tier:
 
 ```
-◆ orc  strong 1 · max 2  ● 3 running
+◆ orc  strong 1 · max 2
 ```
 
-When nothing is out the row reads `◆ orc  idle`. After each turn that handed
-work off, it adds a one-line note with that turn's handoffs per tier.
+When nothing is out the row is gone. After each turn that handed work off, a
+toast in the top right corner says that turn's handoffs per tier.
 
 `/orc-tree` opens a tree of the running agents under the row, and the same
 command hides it again, so it takes no space until you want it:
 
 ```
-◆ orc  fast 1 · strong-wide 1  ● 2 running
+◆ orc  fast 1 · strong-wide 1
 ├─ ▶ strong-wide  Fix the flaky test
 │  ├─ ▶ cheap  Find callers
 │  └─ ▶ Explore  Search logs
@@ -30,7 +30,7 @@ A workflow is one line saying how many of its stages are back, with the stages
 still out listed under it:
 
 ```
-◆ orc  cheap 1 · max 1  ● 2 running
+◆ orc  cheap 1 · max 1
 ├─ ▶ workflow  triage-open-issues  2 of 3 back
 │  └─ ▶ max  refute #332
 └─ ▶ cheap  Count the tests
@@ -40,7 +40,7 @@ With more than five stages out at once, they are summed per tier instead of
 listed, so a swarm of hundreds is still three lines:
 
 ```
-◆ orc  fast 200 · max 100  ● 300 running
+◆ orc  fast 200 · max 100
 └─ ▶ workflow  sweep-300-files  0 of 300 back
    └─ ▶ fast 200 · max 100  running
 ```

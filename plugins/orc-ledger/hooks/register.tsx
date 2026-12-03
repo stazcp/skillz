@@ -312,8 +312,9 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // One row above the prompt, for what is out right now:
-  //   ◆ orc  strong 1 · max 1  ● 2 running        ◆ orc  idle
+  // One row above the prompt, for what is out right now, and none when
+  // nothing is:
+  //   ◆ orc  strong 2 · fast 1
   // and, while `/orc-tree` has it open, those agents as a tree under it.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || !(await read($, isOn))) return next(e)
@@ -322,6 +323,10 @@ export const register: Register = on => {
     const l = await read($, ledger)
     const isOpen = await read($, isTreeOpen)
     const handoffs = out(l)
+    // An agent a tier agent started can outlast it, so the tree may still
+    // have lines when no handoff is out.
+    if (handoffs.length === 0 && (!isOpen || l.agents.length === 0)) return next(e)
+
     const counts = TIERS.flatMap(([name, color]) => {
       const n = handoffs.filter(one => one.type === `orc:tier-${name}`).length
 
@@ -333,7 +338,6 @@ export const register: Register = on => {
           ◆ orc
         </Text>
         <Text>{'  '}</Text>
-        {handoffs.length === 0 && <Text dimColor>idle</Text>}
         {counts.map(({ name, color, n }, i) => (
           <Text>
             {i > 0 && <Text dimColor> · </Text>}
@@ -341,11 +345,6 @@ export const register: Register = on => {
             <Text bold> {n}</Text>
           </Text>
         ))}
-        {handoffs.length > 0 && (
-          <Text color="claude">
-            {'  '}● {handoffs.length} running
-          </Text>
-        )}
       </Box>
     )
 
