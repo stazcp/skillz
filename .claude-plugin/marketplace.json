@@ -57,6 +57,11 @@
       "name": "executioner",
       "source": "./plugins/executioner",
       "description": "Executioner: take an issue to a draft PR with CI green and all review feedback addressed, unattended, with subagents, and come back only when a human is needed. Never merges."
+    },
+    {
+      "name": "wrap",
+      "source": "./plugins/wrap",
+      "description": "Clean up after a PR or task is done: find worktrees and local branches whose PR merged or closed, show a dry-run table, and remove them only when nothing can be lost. Never touches dirty worktrees, unpushed commits, open PRs or the default branch."
     }
   ]
 }
