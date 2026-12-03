@@ -14,6 +14,22 @@ You orchestrate; subagents do the work. Keep the raw output (diffs, logs, CI
 runs) in the workers and keep only conclusions in your own context, because
 a run like this can go on for hours.
 
+**Which agents.** The skill names two roles, not specific agents:
+
+- **the worker**: a capable engineering agent for a clear goal. If the `orc`
+  plugin is installed, that's `orc:tier-strong`. Otherwise use a
+  general-purpose agent on a strong model.
+- **the escalation**: the strongest agent you can dispatch. With `orc`,
+  that's `orc:tier-max`. Otherwise use a general-purpose agent on the
+  strongest model at high effort.
+
+**Running without subagents.** If you can't spawn agents (for example,
+you are already a subagent that an orchestrator handed this skill to), do
+each step yourself, in order. Escalation then means stopping with
+`STUCK:` and the report below, so whoever dispatched you can escalate.
+Everything else (the checks, the guardrails, the done condition) still
+applies.
+
 ## Inputs
 
 `/executioner <issue-number | issue-url | short description>`. With a bare
@@ -58,8 +74,7 @@ Name the branch well up front; renaming after a PR exists closes the PR.
 
 ## 3. Implement, verify, ship (one strong agent)
 
-Dispatch **one** implementation agent (`orc:tier-strong` or the strongest
-"engineering with a clear goal" agent available). Its brief carries
+Dispatch **one** worker (see "Which agents" above). Its brief carries
 everything you know, because it's the only context it gets:
 
 - **The worktree path and branch**, and that it must not touch the main
@@ -110,11 +125,11 @@ stuck it is:
   any of these, and pretending otherwise burns time.
 - **A hard problem** (an unexplained failure, a fix that doesn't hold, CI
   red for a reason it can't find, a reviewer finding it can't resolve):
-  re-dispatch to `orc:tier-max` with the original brief, everything the
+  re-dispatch to the escalation agent with the original brief, everything the
   first agent tried and ruled out, and its `assumed cause:`. If two fixes
   rest on the same assumed cause and both fail the same check, have the
   next agent test that assumption before writing a third fix.
-- **Still stuck after tier-max:** now go to the user.
+- **Still stuck after the escalation agent:** now go to the user.
 
 When you do interrupt, bring what was tried, what was ruled out, the exact
 blocker, and your best next step, so they can answer in one line.
