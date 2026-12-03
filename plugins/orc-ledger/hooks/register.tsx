@@ -258,6 +258,7 @@ export const register: Register = on => {
       run,
       type,
       label: e.description,
+      ...(e.resume ? { isResumed: true } : {}),
     }
     // A tier dispatch means routing is on, however it was turned on.
     if (isHandoff) await update($, isOn, () => true)
@@ -304,8 +305,14 @@ export const register: Register = on => {
         $.ui.toast(`orc handed off: ${tally(turn)}`)
         await update($, ledger, l => ({ ...l, turn: [] }))
       }
-    } else if (agents.some(one => one.id === e.agentId && one.run !== undefined)) {
+    } else if (
+      agents.some(
+        one => one.id === e.agentId && (one.run !== undefined || one.isResumed === true),
+      )
+    ) {
       // A workflow's stage sends no report: its own turn ending is all there is.
+      // Nor may a resumed run: one that woke by itself once its background work
+      // was done, after its hand-back was already delivered, reports nothing new.
       await back($, e.agentId)
     }
 
