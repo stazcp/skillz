@@ -286,7 +286,7 @@ Take an issue to a draft PR and stay out of your way until a human is needed.
 
 | | |
 |---|---|
-| `/executioner <issue>` | Run the issue to a draft PR that CI, the repo's review bot and every reviewer thread have cleared |
+| `/executioner <issue>` | Run the issue to a draft PR with CI green and all review feedback addressed |
 
 It checks nobody else is already fixing the issue, cuts a worktree, has a
 strong `orc` tier agent implement, test and verify the fix, then shepherds the

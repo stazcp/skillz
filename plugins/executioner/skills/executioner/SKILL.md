@@ -1,6 +1,6 @@
 ---
 name: executioner
-description: Take an issue or bug from "we know what's wrong" to a draft PR that CI, the repo's review bot and every reviewer thread have cleared, unattended, using subagents, and come back to the user only when a human is genuinely needed. Checks nobody else is already fixing it, cuts a branch and worktree, has a strong agent implement, test and verify it, then shepherds the PR through CI and review. A stuck agent escalates to a smarter one before the user hears about it. Never merges. Use when the user says /executioner, "executioner mode", "go fix it and only come back if you're blocked", "take this all the way to a PR", or hands over an issue number with "just get it done".
+description: Take an issue or bug from "we know what's wrong" to a draft PR with CI green and all review feedback addressed, unattended, using subagents, and come back to the user only when a human is genuinely needed. Checks nobody else is already fixing it, cuts a branch and worktree, has a strong agent implement, test and verify it, then shepherds the PR through CI and review. A stuck agent escalates to a smarter one before the user hears about it. Never merges. Use when the user says /executioner, "executioner mode", "go fix it and only come back if you're blocked", "take this all the way to a PR", or hands over an issue number with "just get it done".
 ---
 
 # Executioner
@@ -74,8 +74,8 @@ everything you know, because it's the only context it gets:
 - **Then shepherd it to a draft PR.** If a PR-shepherding skill is
   installed (such as `/autopilot`), run it. Otherwise the worker does the
   loop itself: open a draft PR with the repo's PR skill or template, then
-  fix CI failures, address review-bot and security-scanner findings, and
-  answer or resolve every review thread, until the done condition holds.
+  fix CI failures and address every piece of review feedback until the
+  done condition holds.
 - **Guardrails** (below).
 - **The done condition** and the return contract (below).
 - **The scope stop:** if it's bigger or different than briefed (another repo,
@@ -87,9 +87,8 @@ unless the user asks.
 
 ### Guardrails for every agent in the run
 
-- **The PR stays draft.** Never merge, never `--auto-merge`. If the
-  repo's review bot labels new PRs `auto-merge` and merges them itself once
-  green, remove that label if it appears and the PR ever leaves draft.
+- **The PR stays draft, and nothing merges it.** Never merge, and never
+  turn on auto-merge by any route. Merging is the user's call.
 - **Leave the author's own sections alone.** If the PR template reserves a
   part for the author's words (why the work is being done, say), leave it
   empty for the user to write.
@@ -126,10 +125,8 @@ Done means all of these are true:
 
 1. A **draft PR** exists that closes the issue.
 2. **CI is green** on its head.
-3. **The repo's review bot has approved the current head.** Approving an older head
-   doesn't count.
-4. **Every review-bot, security-scanner and human review thread is resolved or
-   answered.**
+3. **Every piece of review feedback on the current head is addressed**:
+   each thread resolved or answered.
 
 Check these yourself with one `gh pr view` before reporting. Don't take
 the worker's word for it.
@@ -148,7 +145,7 @@ Lead with the PR link and one line on what it does. Then, briefly:
 
 Ask every implementing worker for exactly this, under ~12 lines, no logs:
 
-- PR URL, draft state, CI state, review-bot state
+- PR URL, draft state, CI state, open review threads
 - approach chosen + one line why
 - files changed as `file:line`, one phrase each
 - verification: tests named; runtime check done or not, and why

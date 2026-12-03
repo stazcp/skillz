@@ -56,7 +56,7 @@
     {
       "name": "executioner",
       "source": "./plugins/executioner",
-      "description": "Executioner: take an issue to a draft PR that CI, the review bot and every reviewer thread have cleared, unattended, with subagents, and come back only when a human is needed. Never merges."
+      "description": "Executioner: take an issue to a draft PR with CI green and all review feedback addressed, unattended, with subagents, and come back only when a human is needed. Never merges."
     }
   ]
 }
