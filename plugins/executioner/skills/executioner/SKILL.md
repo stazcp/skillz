@@ -1,6 +1,6 @@
 ---
 name: executioner
-description: Take an issue or bug from "we know what's wrong" to a draft PR that CI, the repo's review bot and every reviewer thread have cleared, unattended, using subagents, and come back to the user only when a human is genuinely needed. Checks nobody else is already fixing it, cuts a branch and worktree, has a strong agent implement, test and verify it, then hands it to /autopilot. A stuck agent escalates to a smarter one before the user hears about it. Never merges. Use when the user says /executioner, "executioner mode", "go fix it and only come back if you're blocked", "take this all the way to a PR", or hands over an issue number with "just get it done".
+description: Take an issue or bug from "we know what's wrong" to a draft PR that CI, the repo's review bot and every reviewer thread have cleared, unattended, using subagents, and come back to the user only when a human is genuinely needed. Checks nobody else is already fixing it, cuts a branch and worktree, has a strong agent implement, test and verify it, then shepherds the PR through CI and review. A stuck agent escalates to a smarter one before the user hears about it. Never merges. Use when the user says /executioner, "executioner mode", "go fix it and only come back if you're blocked", "take this all the way to a PR", or hands over an issue number with "just get it done".
 ---
 
 # Executioner
@@ -23,8 +23,9 @@ description and no issue, file one first with the repo's issue skill, so the PR 
 
 Before writing code, dispatch one read-only agent to answer: **is someone
 already fixing this?** It checks open PRs that link the issue, open PRs by
-the owner of the area (CODEOWNERS, the workstream's README), their diffs for
-the files a fix would touch, and the workstream docs for a planned fix.
+the owner of the area (CODEOWNERS, or whoever the repo's docs name), their
+diffs for the files a fix would touch, and any design doc or tracking issue
+for a planned fix.
 Ask for a verdict: FIXING / PLANNED / NOT COVERED, with evidence, plus
 **which in-flight PRs touch files a fix would need**.
 
@@ -43,10 +44,13 @@ Work in a fresh worktree, never the user's main checkout: other sessions use
 it, and switching its branch breaks them.
 
 ```bash
-git -C <repo> fetch origin master -q
-git -C <repo> worktree add -b <gh-user>/<meaningful-name> ../<repo>-<slug> origin/master
-git -C ../<repo>-<slug> branch --unset-upstream   # so a bare push can't target master
+base=$(git -C <repo> symbolic-ref --short refs/remotes/origin/HEAD)   # e.g. origin/main
+git -C <repo> fetch origin -q
+git -C <repo> worktree add -b <branch-name> ../<repo>-<slug> "$base"
+git -C ../<repo>-<slug> branch --unset-upstream   # so a bare push can't target the default branch
 ```
+
+Follow the repo's branch-naming convention if it has one.
 
 Name the branch well up front; renaming after a PR exists closes the PR.
 `git worktree` needs to run unsandboxed. In a JS monorepo, the worktree has no
@@ -67,7 +71,11 @@ everything you know, because it's the only context it gets:
   regression test, lint changed files, and exercise the change in the
   running app if it can be reached without the user's credentials. If it
   can't, it says so rather than faking a runtime check.
-- **Then run `/autopilot`** on the branch, as a draft PR.
+- **Then shepherd it to a draft PR.** If a PR-shepherding skill is
+  installed (such as `/autopilot`), run it. Otherwise the worker does the
+  loop itself: open a draft PR with the repo's PR skill or template, then
+  fix CI failures, address review-bot and security-scanner findings, and
+  answer or resolve every review thread, until the done condition holds.
 - **Guardrails** (below).
 - **The done condition** and the return contract (below).
 - **The scope stop:** if it's bigger or different than briefed (another repo,
@@ -82,14 +90,13 @@ unless the user asks.
 - **The PR stays draft.** Never merge, never `--auto-merge`. If the
   repo's review bot labels new PRs `auto-merge` and merges them itself once
   green, remove that label if it appears and the PR ever leaves draft.
-- **Leave the author's `> _Placeholder for author's human input_`** in the
-  PR body empty. It's the user's to write.
-- **No Slack posts, DMs, or @-mentions** in PR comments. Replies to reviewer
+- **Leave the author's own sections alone.** If the PR template reserves a
+  part for the author's words (why the work is being done, say), leave it
+  empty for the user to write.
+- **No chat posts, DMs, or @-mentions** in PR comments. Replies to reviewer
   threads on the PR are fine; that's what resolving findings means.
-- **Attribution** on commits, the PR body and every comment, per the repo's
-  `.agents/attribution.md`.
-- **No label that tells the review bot to stay away** on a PR that touches
-  code.
+- **Attribution:** follow the repo's rules for marking agent-written
+  commits, PR bodies and comments, if it has any.
 - **Never work around a permission denial**, a sandbox block on a credential,
   or a classifier refusal. That's a human gate: report it.
 
@@ -161,5 +168,5 @@ Ask every implementing worker for exactly this, under ~12 lines, no logs:
 - **Don't give customers or colleagues an unverified workaround.** If the
   run turns up a workaround, mark it unconfirmed until someone has seen it
   work.
-- **Read `origin/master`, not the checkout.** The user's main worktree can be
-  hundreds of commits behind.
+- **Read the remote default branch, not the checkout.** The user's main
+  worktree can be hundreds of commits behind.

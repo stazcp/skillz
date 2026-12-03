@@ -20,7 +20,7 @@ except where the table says so.
 | [standup](#standup) | A Yesterday / Today / Blockers report from your real GitHub activity |
 | [coach](#coach) | A career coach with memory, kept in your brain vault (needs brain) |
 | [pulse](#pulse) | A boxed status board in the terminal for multi-step work |
-| [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (needs orc and autopilot) |
+| [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (needs orc; uses `/autopilot` if installed) |
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 
 With orc and orc-ledger installed, the prompt shows what is out right now:
@@ -289,8 +289,8 @@ Take an issue to a draft PR and stay out of your way until a human is needed.
 | `/executioner <issue>` | Run the issue to a draft PR that CI, the repo's review bot and every reviewer thread have cleared |
 
 It checks nobody else is already fixing the issue, cuts a worktree, has a
-strong `orc` tier agent implement, test and verify the fix, then hands the
-branch to `/autopilot`. A stuck agent escalates to a stronger one before you
+strong `orc` tier agent implement, test and verify the fix, then shepherds the
+PR through CI and review (via `/autopilot` if you have it). A stuck agent escalates to a stronger one before you
 hear about it. It never merges.
 
 ## verify
