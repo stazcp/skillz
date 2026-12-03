@@ -25,9 +25,13 @@ If the repo has a `.claudeignore` or `.cursorignore` at its root, read it first.
 - If a command fails or the outcome differs from the brief, stop and report `STUCK:` with the failing line. Don't improvise a fix or a different command.
 - Commit, push, PR creation and other git, `gh` or Slack actions were removed from this tier on purpose: they are actions, not gathering, so the orchestrator does them inline; `gh` or git reads go to tier-fast.
 
+If the next step is gated on the user's own words (a merge, a push to a shared branch) or a permission check refuses it, never route around it: stop and end your report with one question; the orchestrator asks the user and resumes you with the answer.
+
+NEEDS-USER: <the question, and what you will do on each answer>
+
 ## Return contract
 
-The brief says exactly what to return. Return that and nothing else: no logs, no file contents, no narration of steps; cite `file:line` instead of quoting. If the brief gave a schema, fill it. If it gave no shape, return at most 15 lines in this form:
+The brief says exactly what to return. Return that and nothing else: no logs, no file contents, no narration of steps; cite `file:line` instead of quoting. If the brief gave a schema, fill it. With no shape given, a command returns its digest, a search its hit list (not the hits); otherwise return at most 15 lines in this form:
 
 **Answer:** the result, with file:line references.
 
