@@ -19,7 +19,7 @@ except where the table says so.
 | [presentation](#presentation) | Turn a dense doc or issue into a short animated HTML explainer |
 | [standup](#standup) | A Yesterday / Today / Blockers report from your real GitHub activity |
 | [coach](#coach) | A career coach with memory, kept in your brain vault (needs brain) |
-| [pulse](#pulse) | A boxed status board in the terminal for multi-step work |
+| [pulse](#pulse) | A markdown status board in the terminal for multi-step work |
 | [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (standalone; uses orc's tiers and `/autopilot` if installed) |
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 | [wrap](#wrap) | Clean up worktrees and branches once their PR is done, from a dry-run table; never removes anything that could lose work |
@@ -251,7 +251,7 @@ brain set up first.
 
 ## pulse
 
-`/pulse` prints a compact boxed status board in the terminal for multi-step
+`/pulse` prints a compact markdown status board in the terminal for multi-step
 work: the queue of units, the steps of the active one, and the one decision
 that needs you. Say "status" or "where are we" and it prints too, and it
 reprints on its own when something changes (a step finishes or fails, a PR is
