@@ -113,13 +113,17 @@ test('the row shows what is out right now, per tier', async ($, on) => {
   }
   expect(await row()).toBe('')
 
-  // A tier agent's own turn ending says nothing; the main turn's end does,
-  // and the resumed agent was one handoff, not two.
+  // No turn's end says anything: the row and orc's own last line are enough.
   await $.turn.complete({ ...TURN, agentId: 'a1' })
-  expect(toasts).toEqual([])
   await $.agent.spawn(SPAWN) // a4, still out below
   await $.turn.complete(TURN)
-  expect(toasts).toEqual(['orc handed off: cheap 3, fast 1'])
+  expect(toasts).toEqual([])
+  // The session's totals are /orc-tree's answer, the resumed agent one
+  // handoff, not two.
+  expect((await $.command.run({ command: 'orc-tree', args: '', ...RUN })).text).toBe(
+    'orc tree shown. Handoffs so far: cheap 3, fast 1.',
+  )
+  await $.command.run({ command: 'orc-tree', args: '', ...RUN })
 
   // Only "orc off" as the whole prompt hides the row.
   for (const text of [
@@ -145,10 +149,6 @@ test('the row shows what is out right now, per tier', async ($, on) => {
   expect(await row()).toBe('')
   await say('orc on')
   expect(await row()).toBe('◆ orc cheap 1')
-
-  // A turn with no handoff says nothing.
-  await $.turn.complete(TURN)
-  expect(toasts.length).toBe(1)
 
   // /clear and a resume start over: the agents out before are forgotten,
   // as orchestrator or not.
@@ -335,9 +335,12 @@ test('a workflow is one line with its stages still out under it', async ($, on) 
   await $.turn.complete({ ...TURN, agentId: 'a3' })
   expect(await band()).toBe('◆ orc cheap 1 └─ ▶ cheap Count the tests')
 
-  // The main turn's note groups the handoffs by tier.
+  // The main turn's end says nothing; the totals count every stage on its tier.
   await $.turn.complete(TURN)
-  expect(toasts).toEqual(['orc handed off: cheap 1, strong 2, max 1'])
+  expect(toasts).toEqual([])
+  expect((await $.command.run({ command: 'orc-tree', args: '', ...RUN })).text).toBe(
+    'orc tree hidden. Handoffs so far: cheap 1, strong 2, max 1.',
+  )
 })
 
 test('a swarm stays a few lines: counts per tier, stages summed', async ($, on) => {

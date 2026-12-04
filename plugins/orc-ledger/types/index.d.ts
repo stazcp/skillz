@@ -15,8 +15,6 @@ export type TreeAgent = {
 export type Run = { name: string; started: number; back: number }
 
 export type Ledger = {
-  /** Tiers of the handoffs started from the main conversation this turn. */
-  turn: string[]
   /** Handoffs per tier across the session. */
   session: Record<string, number>
   /** The agents out right now, oldest first; one leaves when it is back. */

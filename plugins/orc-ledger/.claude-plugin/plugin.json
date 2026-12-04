@@ -1,7 +1,7 @@
 {
   "name": "orc-ledger",
-  "version": "0.2.1",
-  "description": "A status row for orc: one row above the prompt showing the tier agents orc has out right now, per tier and gone when none are, with a one-line note after each turn that handed work off. /orc-tree shows those agents as a tree under the row, workflows included, and hides it again. Watches only; changes nothing orc or the model does.",
+  "version": "0.3.0",
+  "description": "A status row for orc: one row above the prompt showing the tier agents orc has out right now, per tier, and gone when none are. /orc-tree shows those agents as a tree under the row, workflows included, and hides it again. Watches only; changes nothing orc or the model does.",
   "author": {
     "name": "Staz Christodoulakis",
     "url": "https://staz.ai"

@@ -8,8 +8,9 @@ still running, per tier:
 ◆ orc  strong 1 · max 2
 ```
 
-When nothing is out the row is gone. After each turn that handed work off, a
-toast in the top right corner says that turn's handoffs per tier.
+Only what is running now: an agent leaves the row as soon as it is back, and
+when nothing is out the row is gone. orc's own last line in each reply already
+says what was handed off, so the mod adds no note of its own.
 
 `/orc-tree` opens a tree of the running agents under the row, and the same
 command hides it again, so it takes no space until you want it:

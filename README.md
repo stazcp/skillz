@@ -126,10 +126,8 @@ and nothing when there are none:
 
 `/orc-tree` opens a tree of those agents under the row, nested by who started
 whom, with a workflow as one line and its stages still out under it; the same
-command hides it again. After each turn that handed work off, it adds a
-one-line note with that turn's handoffs per tier. It only watches: it never
-blocks a call or adds anything the model reads, so orc routes the same with or
-without it.
+command hides it again. It only watches: it never blocks a call or adds
+anything the model reads, so orc routes the same with or without it.
 
 ```
 /plugin install orc-ledger@staz

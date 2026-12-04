@@ -3,7 +3,7 @@ import type { Color, EngineInterface, Register } from 'claude-code'
 
 import type { Ledger, TreeAgent } from '../types'
 
-const EMPTY: Ledger = { turn: [], session: {}, agents: [], names: {}, runs: {} }
+const EMPTY: Ledger = { session: {}, agents: [], names: {}, runs: {} }
 const ORCHESTRATOR = 'orc:orchestrator'
 const SKILLS = new Set(['orc', 'orc:orc'])
 const TIER = /^orc:tier-/
@@ -44,7 +44,7 @@ const isTreeOpen = atom(
   false,
 )
 const ledger = atom({ plugin: 'orc-ledger', key: 'ledger' } as const, EMPTY, {
-  shape: 'ledger-7',
+  shape: 'ledger-8',
 })
 
 const short = (type: string) => type.replace('orc:tier-', '')
@@ -263,7 +263,6 @@ export const register: Register = on => {
     if (isHandoff) await update($, isOn, () => true)
     await update($, ledger, l => ({
       // A resumed agent is running again, and is the handoff it already was.
-      turn: isHandoff && !e.resume ? [...l.turn, type] : l.turn,
       session:
         isHandoff && !e.resume
           ? { ...l.session, [type]: (l.session[type] ?? 0) + 1 }
@@ -295,18 +294,13 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // A workflow's stage sends no report: its own turn ending is all there is.
   on('turn.complete', async ($, e, next) => {
-    const { turn, agents } = await read($, ledger)
+    const { agents } = await read($, ledger)
 
-    if (e.agentId === undefined) {
-      // The main conversation's turn: say what it handed off, once.
-      if (turn.length > 0) {
-        $.ui.toast(`orc handed off: ${tally(turn)}`)
-        await update($, ledger, l => ({ ...l, turn: [] }))
-      }
-    } else if (agents.some(one => one.id === e.agentId && one.run !== undefined)) {
-      // A workflow's stage sends no report: its own turn ending is all there is.
-      await back($, e.agentId)
+    const id = e.agentId
+    if (id !== undefined && agents.some(one => one.id === id && one.run !== undefined)) {
+      await back($, id)
     }
 
     return next(e)
