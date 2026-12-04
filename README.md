@@ -20,6 +20,7 @@ except where the table says so.
 | [standup](#standup) | A Yesterday / Today / Blockers report from your real GitHub activity |
 | [coach](#coach) | A career coach with memory, kept in your brain vault (needs brain) |
 | [pulse](#pulse) | A boxed status board in the terminal for multi-step work |
+| [bro](#bro) | Say the last reply again, plainly, when it ran long or got technical |
 | [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (standalone; uses orc's tiers and `/autopilot` if installed) |
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 | [wrap](#wrap) | Clean up worktrees and branches once their PR is done, from a dry-run table; never removes anything that could lose work |
@@ -43,6 +44,7 @@ With orc and orc-ledger installed, the prompt shows what is out right now:
 /plugin install standup@staz
 /plugin install coach@staz
 /plugin install pulse@staz
+/plugin install bro@staz
 /plugin install executioner@staz
 /plugin install verify@staz
 /plugin install wrap@staz
@@ -281,6 +283,14 @@ and detail only when you ask for a row.
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
 ```
+
+## bro
+
+`/bro` says your last reply again, plainly, when it ran long or got technical:
+the answer or the one thing to do first, then a few short sentences, and the
+question you were asked, if any. It runs no tools and adds nothing new. It
+only runs when you type it. Adapted from the `bro` skill in cursor/plugins
+(pstack, MIT).
 
 ## executioner
 
