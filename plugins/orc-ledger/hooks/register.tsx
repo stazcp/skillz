@@ -3,7 +3,7 @@ import type { Color, EngineInterface, Register } from 'claude-code'
 
 import type { Ledger, TreeAgent } from '../types'
 
-const EMPTY: Ledger = { turn: [], session: {}, agents: [], names: {}, runs: {} }
+const EMPTY: Ledger = { session: {}, agents: [], names: {}, runs: {} }
 const ORCHESTRATOR = 'orc:orchestrator'
 const SKILLS = new Set(['orc', 'orc:orc'])
 const TIER = /^orc:tier-/
@@ -44,7 +44,7 @@ const isTreeOpen = atom(
   false,
 )
 const ledger = atom({ plugin: 'orc-ledger', key: 'ledger' } as const, EMPTY, {
-  shape: 'ledger-7',
+  shape: 'ledger-8',
 })
 
 const short = (type: string) => type.replace('orc:tier-', '')
@@ -264,7 +264,6 @@ export const register: Register = on => {
     if (isHandoff) await update($, isOn, () => true)
     await update($, ledger, l => ({
       // A resumed agent is running again, and is the handoff it already was.
-      turn: isHandoff && !e.resume ? [...l.turn, type] : l.turn,
       session:
         isHandoff && !e.resume
           ? { ...l.session, [type]: (l.session[type] ?? 0) + 1 }
@@ -296,31 +295,26 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // A workflow's stage sends no report: its own turn ending is all there is.
+  // Nor may a resumed run: one that woke by itself once its background work
+  // was done, after its hand-back was already delivered, reports nothing new.
   on('turn.complete', async ($, e, next) => {
-    const { turn, agents } = await read($, ledger)
+    const { agents } = await read($, ledger)
 
-    if (e.agentId === undefined) {
-      // The main conversation's turn: say what it handed off, once.
-      if (turn.length > 0) {
-        $.ui.toast(`orc handed off: ${tally(turn)}`)
-        await update($, ledger, l => ({ ...l, turn: [] }))
-      }
-    } else if (
-      agents.some(
-        one => one.id === e.agentId && (one.run !== undefined || one.isResumed === true),
-      )
+    const id = e.agentId
+    if (
+      id !== undefined &&
+      agents.some(one => one.id === id && (one.run !== undefined || one.isResumed === true))
     ) {
-      // A workflow's stage sends no report: its own turn ending is all there is.
-      // Nor may a resumed run: one that woke by itself once its background work
-      // was done, after its hand-back was already delivered, reports nothing new.
-      await back($, e.agentId)
+      await back($, id)
     }
 
     return next(e)
-  })
+  }).catch(($, e, next) => next(e))
 
-  // One row above the prompt, for what is out right now:
-  //   ◆ orc  strong 1 · max 1  ● 2 running        ◆ orc  idle
+  // One row above the prompt, for what is out right now, and none when
+  // nothing is:
+  //   ◆ orc  strong 2 · fast 1
   // and, while `/orc-tree` has it open, those agents as a tree under it.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || !(await read($, isOn))) return next(e)
@@ -329,6 +323,10 @@ export const register: Register = on => {
     const l = await read($, ledger)
     const isOpen = await read($, isTreeOpen)
     const handoffs = out(l)
+    // An agent a tier agent started can outlast it, so the tree may still
+    // have lines when no handoff is out.
+    if (handoffs.length === 0 && (!isOpen || l.agents.length === 0)) return next(e)
+
     const counts = TIERS.flatMap(([name, color]) => {
       const n = handoffs.filter(one => one.type === `orc:tier-${name}`).length
 
@@ -340,7 +338,6 @@ export const register: Register = on => {
           ◆ orc
         </Text>
         <Text>{'  '}</Text>
-        {handoffs.length === 0 && <Text dimColor>idle</Text>}
         {counts.map(({ name, color, n }, i) => (
           <Text>
             {i > 0 && <Text dimColor> · </Text>}
@@ -348,11 +345,6 @@ export const register: Register = on => {
             <Text bold> {n}</Text>
           </Text>
         ))}
-        {handoffs.length > 0 && (
-          <Text color="claude">
-            {'  '}● {handoffs.length} running
-          </Text>
-        )}
       </Box>
     )
 

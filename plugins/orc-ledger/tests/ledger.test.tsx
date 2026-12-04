@@ -77,9 +77,10 @@ test('the row shows what is out right now, per tier', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(await row()).toBe('')
 
-  // The orc skill loading turns the row on.
+  // The orc skill loading turns the row on, but with nothing out it draws
+  // nothing.
   await $.skill.prompt({ skill: 'orc:orc', text: 'rules' })
-  expect(await row()).toBe('◆ orc idle')
+  expect(await row()).toBe('')
 
   // Tier agents the main conversation starts are out, cheapest first:
   // not another plugin's agent, a tier agent's own child, a refused one or a
@@ -92,39 +93,44 @@ test('the row shows what is out right now, per tier', async ($, on) => {
   await $.agent.spawn({ ...SPAWN, subagentType: 'orc:tier-bogus' })
   await $.agent.spawn({ ...SPAWN, isTeammate: true })
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
-    expect(await row(surface)).toBe('◆ orc cheap 2 · fast 1 ● 3 running')
+    expect(await row(surface)).toBe('◆ orc cheap 2 · fast 1')
   }
 
-  // A prompt folded into the running turn does not lose the turn's handoffs.
+  // A prompt folded into the running turn leaves the agents out.
   await say('and check the tests too')
 
   // An agent reporting back leaves the row, once, whoever else reports.
   await $.agent.report({ ...REPORT, agentId: 'a2' })
   await $.agent.report({ ...REPORT, agentId: 'a2' })
   await $.agent.report({ ...REPORT, agentId: 'zz' })
-  expect(await row()).toBe('◆ orc cheap 1 · fast 1 ● 2 running')
+  expect(await row()).toBe('◆ orc cheap 1 · fast 1')
 
   // A resumed agent is out again.
   await $.agent.spawn({ ...SPAWN, resume: { agentId: 'a2' } as never })
-  expect(await row()).toBe('◆ orc cheap 2 · fast 1 ● 3 running')
+  expect(await row()).toBe('◆ orc cheap 2 · fast 1')
   for (const agentId of ['a1', 'a2', 'a3']) {
     await $.agent.report({ ...REPORT, agentId })
   }
-  expect(await row()).toBe('◆ orc idle')
+  expect(await row()).toBe('')
 
   // An agent that wakes by itself after its hand-back (its own background work
   // finished) runs again, and its run ending with no second report is it back.
   await $.agent.spawn({ ...SPAWN, resume: { agentId: 'a3' } as never })
-  expect(await row()).toBe('◆ orc cheap 1 ● 1 running')
+  expect(await row()).toBe('◆ orc cheap 1')
   await $.turn.complete({ ...TURN, agentId: 'a3' })
-  expect(await row()).toBe('◆ orc idle')
+  expect(await row()).toBe('')
 
-  // A tier agent's own turn ending says nothing; the main turn's end does,
-  // and the resumed agent was one handoff, not two.
+  // No turn's end says anything: the row and orc's own last line are enough.
   await $.turn.complete({ ...TURN, agentId: 'a1' })
-  expect(toasts).toEqual([])
+  await $.agent.spawn(SPAWN) // a4, still out below
   await $.turn.complete(TURN)
-  expect(toasts).toEqual(['orc handed off: cheap 2, fast 1'])
+  expect(toasts).toEqual([])
+  // The session's totals are /orc-tree's answer, the resumed agent one
+  // handoff, not two.
+  expect((await $.command.run({ command: 'orc-tree', args: '', ...RUN })).text).toBe(
+    'orc tree shown. Handoffs so far: cheap 3, fast 1.',
+  )
+  await $.command.run({ command: 'orc-tree', args: '', ...RUN })
 
   // Only "orc off" as the whole prompt hides the row.
   for (const text of [
@@ -133,7 +139,7 @@ test('the row shows what is out right now, per tier', async ($, on) => {
     'In the docs it says:\norc off\nwhat is that',
   ]) {
     await say(text)
-    expect(await row()).toBe('◆ orc idle')
+    expect(await row()).toBe('◆ orc cheap 1')
   }
   await say(' Orc off.\n')
   expect(await row()).toBe('')
@@ -149,26 +155,30 @@ test('the row shows what is out right now, per tier', async ($, on) => {
   })
   expect(await row()).toBe('')
   await say('orc on')
-  expect(await row()).toBe('◆ orc idle')
+  expect(await row()).toBe('◆ orc cheap 1')
+  // The orc skill loading turns it on too, with an agent already out to show
+  // it; another skill does not.
+  await say('orc off')
+  await $.skill.prompt({ skill: 'other', text: 'rules' })
+  expect(await row()).toBe('')
+  await $.skill.prompt({ skill: 'orc', text: 'rules' })
+  expect(await row()).toBe('◆ orc cheap 1')
 
-  // A turn with no handoff says nothing.
-  await $.turn.complete(TURN)
-  expect(toasts.length).toBe(1)
-
-  // /clear and a resume start over: off in a plain session, on and empty as
-  // the orchestrator.
+  // /clear and a resume start over: the agents out before are forgotten,
+  // as orchestrator or not.
   const end = { sessionId: 's1', resume: {} as never }
-  await $.agent.spawn(SPAWN)
   await $.session.end({ ...end, reason: 'clear' })
   expect(await row()).toBe('')
-  await say('orc on')
   await $.agent.spawn(SPAWN)
+  expect(await row()).toBe('◆ orc cheap 1')
   await $.session.end({ ...end, reason: 'resume' })
   expect(await row()).toBe('')
   agentType = 'orc:orchestrator'
   await $.agent.spawn(SPAWN)
   await $.session.end({ ...end, reason: 'clear' })
-  expect(await row()).toBe('◆ orc idle')
+  expect(await row()).toBe('')
+  await $.agent.spawn(SPAWN)
+  expect(await row()).toBe('◆ orc cheap 1')
 })
 
 test('/orc-tree shows the agents that are out as a tree, and hides it', async ($, on) => {
@@ -193,10 +203,10 @@ test('/orc-tree shows the agents that are out as a tree, and hides it', async ($
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.skill.prompt({ skill: 'orc', text: 'rules' })
 
-  // Hidden until asked for; open with nothing out, the row is all there is.
-  expect(await band()).toBe('◆ orc idle')
+  // Hidden until asked for; open with nothing out, nothing is drawn.
+  expect(await band()).toBe('')
   expect((await tree()).text).toBe('orc tree shown. No handoffs yet.')
-  expect(await band()).toBe('◆ orc idle')
+  expect(await band()).toBe('')
 
   // A wide tier and what it fans out to, and a second handoff.
   await $.agent.spawn({ ...SPAWN, subagentType: 'orc:tier-strong-wide', description: 'Fix the flaky test' }) // a1
@@ -210,7 +220,7 @@ test('/orc-tree shows the agents that are out as a tree, and hides it', async ($
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     expect(await band(surface)).toBe(
       [
-        '◆ orc fast 1 · strong-wide 1 ● 2 running',
+        '◆ orc fast 1 · strong-wide 1',
         '├─ ▶ strong-wide Fix the flaky test',
         '│ ├─ ▶ cheap Find callers',
         '│ └─ ▶ Explore Search logs',
@@ -224,7 +234,7 @@ test('/orc-tree shows the agents that are out as a tree, and hides it', async ($
   await $.agent.report({ ...REPORT, agentId: 'a4', status: 'failed' })
   expect(await band()).toBe(
     [
-      '◆ orc strong-wide 1 ● 1 running',
+      '◆ orc strong-wide 1',
       '└─ ▶ strong-wide Fix the flaky test',
       '└─ ▶ Explore Search logs',
     ].join(' '),
@@ -234,7 +244,14 @@ test('/orc-tree shows the agents that are out as a tree, and hides it', async ($
   expect((await tree()).text).toBe(
     'orc tree hidden. Handoffs so far: fast 1, strong-wide 1.',
   )
-  expect(await band()).toBe('◆ orc strong-wide 1 ● 1 running')
+  expect(await band()).toBe('◆ orc strong-wide 1')
+
+  // With no handoff out the row is gone, but a child that outlasts its
+  // parent still shows while the tree is open.
+  await $.agent.report({ ...REPORT, agentId: 'a1' })
+  expect(await band()).toBe('')
+  await tree()
+  expect(await band()).toBe('◆ orc └─ ▶ Explore Search logs')
 })
 
 test('a long tree is cut and says how many more are out', async ($, on) => {
@@ -302,7 +319,7 @@ test('a workflow is one line with its stages still out under it', async ($, on) 
   // Every stage is a handoff on its tier, and out until its turn ends.
   expect(await band()).toBe(
     [
-      '◆ orc cheap 1 · strong 2 · max 1 ● 4 running',
+      '◆ orc cheap 1 · strong 2 · max 1',
       '├─ ▶ workflow triage-open-issues 0 of 3 back',
       '│ ├─ ▶ strong investigate #332',
       '│ ├─ ▶ strong investigate #315',
@@ -317,7 +334,7 @@ test('a workflow is one line with its stages still out under it', async ($, on) 
   await $.turn.complete({ ...TURN, agentId: 'a2', reason: 'error' })
   expect(await band()).toBe(
     [
-      '◆ orc cheap 1 · max 1 ● 2 running',
+      '◆ orc cheap 1 · max 1',
       '├─ ▶ workflow triage-open-issues 2 of 3 back',
       '│ └─ ▶ max refute #332',
       '└─ ▶ cheap Count the tests',
@@ -326,15 +343,18 @@ test('a workflow is one line with its stages still out under it', async ($, on) 
 
   // An agent of its own is not marked back by its turn ending, only its report.
   await $.turn.complete({ ...TURN, agentId: 'a4' })
-  expect(await band()).toMatch(/● 2 running/)
+  expect(await band()).toMatch(/^◆ orc cheap 1 · max 1 /)
 
   // With every stage back the workflow is gone from the tree.
   await $.turn.complete({ ...TURN, agentId: 'a3' })
-  expect(await band()).toBe('◆ orc cheap 1 ● 1 running └─ ▶ cheap Count the tests')
+  expect(await band()).toBe('◆ orc cheap 1 └─ ▶ cheap Count the tests')
 
-  // The main turn's note groups the handoffs by tier.
+  // The main turn's end says nothing; the totals count every stage on its tier.
   await $.turn.complete(TURN)
-  expect(toasts).toEqual(['orc handed off: cheap 1, strong 2, max 1'])
+  expect(toasts).toEqual([])
+  expect((await $.command.run({ command: 'orc-tree', args: '', ...RUN })).text).toBe(
+    'orc tree hidden. Handoffs so far: cheap 1, strong 2, max 1.',
+  )
 })
 
 test('a swarm stays a few lines: counts per tier, stages summed', async ($, on) => {
@@ -373,7 +393,7 @@ test('a swarm stays a few lines: counts per tier, stages summed', async ($, on) 
   }
   expect(await band()).toBe(
     [
-      '◆ orc fast 200 · max 100 ● 300 running',
+      '◆ orc fast 200 · max 100',
       '└─ ▶ workflow sweep-300-files 0 of 300 back',
       '└─ ▶ fast 200 · max 100 running',
     ].join(' '),
@@ -385,7 +405,7 @@ test('a swarm stays a few lines: counts per tier, stages summed', async ($, on) 
   }
   expect(await band()).toBe(
     [
-      '◆ orc max 3 ● 3 running',
+      '◆ orc max 3',
       '└─ ▶ workflow sweep-300-files 297 of 300 back',
       '├─ ▶ max file 298',
       '├─ ▶ max file 299',

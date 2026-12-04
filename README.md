@@ -28,7 +28,7 @@ except where the table says so.
 With orc and orc-ledger installed, the prompt shows what is out right now:
 
 ```
-◆ orc  strong 1 · max 2  ● 3 running
+◆ orc  strong 1 · max 2
 ```
 
 ## Install
@@ -124,18 +124,16 @@ bodies, and they keep the item open until you decide.
 
 An optional mod that shows what orc has out right now. While routing is on it
 draws one row above the prompt with the tier agents still running, per tier,
-and `idle` when there are none:
+and nothing when there are none:
 
 ```
-◆ orc  strong 1 · max 2  ● 3 running
+◆ orc  strong 1 · max 2
 ```
 
 `/orc-tree` opens a tree of those agents under the row, nested by who started
 whom, with a workflow as one line and its stages still out under it; the same
-command hides it again. After each turn that handed work off, it adds a
-one-line note with that turn's handoffs per tier. It only watches: it never
-blocks a call or adds anything the model reads, so orc routes the same with or
-without it.
+command hides it again. It only watches: it never blocks a call or adds
+anything the model reads, so orc routes the same with or without it.
 
 ```
 /plugin install orc-ledger@staz
