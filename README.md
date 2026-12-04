@@ -23,6 +23,7 @@ except where the table says so.
 | [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (standalone; uses orc's tiers and `/autopilot` if installed) |
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 | [wrap](#wrap) | Clean up worktrees and branches once their PR is done, from a dry-run table; never removes anything that could lose work |
+| [autopilot](#autopilot) | Carry a branch to a merge-ready PR unattended: review, raise, then work reviewers and CI, capped and resumable; never merges unless asked (cleans up with wrap if installed) |
 
 With orc and orc-ledger installed, the prompt shows what is out right now:
 
@@ -45,6 +46,7 @@ With orc and orc-ledger installed, the prompt shows what is out right now:
 /plugin install executioner@staz
 /plugin install verify@staz
 /plugin install wrap@staz
+/plugin install autopilot@staz
 ```
 
 Or, from a checkout of this repo, install them all in one go:
@@ -352,6 +354,39 @@ The finder is a small Python script, `plugins/wrap/skills/wrap/scripts/wrap.py`
 and `gh` may need to run outside a sandbox; wrap says so rather than working
 around a denial.
 
+## autopilot
+
+Carry a branch from working tree to merge-ready without babysitting it.
+
+| | |
+|---|---|
+| `/autopilot` | Review the branch until the findings stop, raise the PR, then work its reviewers and CI until nothing is left |
+| `/autopilot <pr>` | Skip straight to carrying an existing PR |
+| `/autopilot --auto-merge` | Also let it land: wait for the repo's own auto-merge, or merge it when nothing else will |
+| `/autopilot --no-review` / `--draft` | Skip the review phase / raise the PR as a draft |
+| `/autopilot --max-review <n>` / `--max-pr <n>` | Change the caps (default 3 review passes, 8 acting PR passes) |
+| `/autopilot --resume` / `--abort` / `--status` | Carry on, close out or read a run from its ledger |
+
+It owns the loops and the stop rules, nothing else. Each of its three roles
+(review, create-pr, fix-pr) is filled by the repo's own skill when the repo
+ships one, read from the default branch and never from the branch under
+review, then by a skill in a `skill-paths` entry that belongs to this repo,
+then by an installed one that runs unattended, and last by a bundled
+fallback written for plain `git` and `gh`. It says which filled each role
+before starting.
+
+Every loop is capped, and a cap that trips is a report, not a retry: it stops
+when a fixed finding comes back, when the count stops dropping, on a
+security, data or public-contract question, or when a fix would widen the
+change, and says which. A merge-ready PR goes back to you with the merge
+command in the repo's own strategy, unless you passed `--auto-merge`. Once the
+PR has merged, it runs `/wrap --yes <branch>` if you have
+[wrap](#wrap), and says what that removed.
+
+The ledger, one file per run, lives outside every repo at
+`$SKILLZ_CONTEXT/autopilot/` (default `~/.config/skillz/autopilot/`), so a run
+in a fresh session can resume where the last one stopped.
+
 ## Private settings
 
 Some skills read optional private settings from one folder: `$SKILLZ_CONTEXT`,
@@ -364,6 +399,8 @@ none, the skills fall back to safe defaults.
 | `notes.md` | standup | standing input GitHub can't see: non-PR work, blockers, time off |
 | `presentation.md` | presentation | default output folder, how to save there, audience default |
 | `coach.md` | coach | the career vault, standing notes, sessions folder, preferences |
+| `skill-paths` | autopilot | extra folders to look for a repo's create-pr, fix-pr and review skills, one per line |
+| `autopilot/` | autopilot | one ledger per run, written by autopilot itself |
 | `private-terms` | `scripts/leak-check` | strings that must never reach this public repo, one per line |
 | `hooks/pre-push` | git, via `core.hooksPath` | the installed pre-push leak check ([docs/leak-check.md](docs/leak-check.md)) |
 
