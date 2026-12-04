@@ -96,7 +96,7 @@ test('the row shows what is out right now, per tier', async ($, on) => {
     expect(await row(surface)).toBe('◆ orc cheap 2 · fast 1')
   }
 
-  // A prompt folded into the running turn does not lose the turn's handoffs.
+  // A prompt folded into the running turn leaves the agents out.
   await say('and check the tests too')
 
   // An agent reporting back leaves the row, once, whoever else reports.
@@ -148,6 +148,13 @@ test('the row shows what is out right now, per tier', async ($, on) => {
   })
   expect(await row()).toBe('')
   await say('orc on')
+  expect(await row()).toBe('◆ orc cheap 1')
+  // The orc skill loading turns it on too, with an agent already out to show
+  // it; another skill does not.
+  await say('orc off')
+  await $.skill.prompt({ skill: 'other', text: 'rules' })
+  expect(await row()).toBe('')
+  await $.skill.prompt({ skill: 'orc', text: 'rules' })
   expect(await row()).toBe('◆ orc cheap 1')
 
   // /clear and a resume start over: the agents out before are forgotten,

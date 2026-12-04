@@ -9,8 +9,10 @@ still running, per tier:
 ```
 
 Only what is running now: an agent leaves the row as soon as it is back, and
-when nothing is out the row is gone. orc's own last line in each reply already
-says what was handed off, so the mod adds no note of its own.
+when nothing is out the row is gone. The mod adds no note after a turn: under
+orc's rules, the reply's closing line already names the shape and tier it
+handed off. The counts per tier while agents run are in the row, and the
+session's totals are in `/orc-tree`'s answer.
 
 `/orc-tree` opens a tree of the running agents under the row, and the same
 command hides it again, so it takes no space until you want it:
@@ -74,6 +76,9 @@ an early-access part of Claude Code that can change between releases.
   words inside a longer prompt change nothing, so a sentence or pasted text
   can never switch the row by accident. "orc off" only hides the row: agents
   still out are there again after "orc on".
+
+On only lets the row show: with nothing out there is no row, so switching it on
+changes nothing on screen until a tier agent starts.
 
 The row follows what you type, not what the model decides, so it can disagree
 with orc for a moment: tell orc to stop in other words ("Actually, orc off: no

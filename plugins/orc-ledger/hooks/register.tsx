@@ -304,7 +304,7 @@ export const register: Register = on => {
     }
 
     return next(e)
-  })
+  }).catch(($, e, next) => next(e))
 
   // One row above the prompt, for what is out right now, and none when
   // nothing is:
