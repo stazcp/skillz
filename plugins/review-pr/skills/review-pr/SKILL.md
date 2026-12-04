@@ -70,6 +70,7 @@ The reviewer can't check the code, so they are trusting you. **Each finding that
 
 - Only `holds` reaches the user.
 - `refuted (false)` or `refuted (irrelevant)`: drop it, and tell the user in one line that you dropped it and why.
+- A dropped finding, here or at the relevance bar, gets only that one line: no wording to post, and no offer to raise it anyway as a nit or optional comment.
 - Can't be settled from the code (depends on runtime config, production data, intent): keep it, mark it **unverified**, and phrase it as a question.
 - Nits and style need no verifier.
 
