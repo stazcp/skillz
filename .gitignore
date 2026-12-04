@@ -1,2 +1,3 @@
 plugins/*/evals/results/
 plugins/*/.claude-plugin/types/
+__pycache__/
