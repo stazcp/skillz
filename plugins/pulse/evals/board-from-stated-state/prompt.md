@@ -1,5 +1,5 @@
 ---
-description: '"Where are we" phrasing loads pulse, and the reply is one boxed board with the queue, the active unit''s steps and a single Needs you question.'
+description: '"Where are we" phrasing loads pulse, and the reply is one markdown board with the queue, the active unit''s steps and a single Needs you question.'
 tags: [pulse, trigger, shape]
 max_turns: 6
 timeout_seconds: 180

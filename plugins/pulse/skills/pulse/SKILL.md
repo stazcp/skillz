@@ -1,58 +1,54 @@
 ---
 name: pulse
-description: Print a compact boxed status board in the terminal for multi-step or multi-layer work — what is done, what is running, what is blocked, and the one thing that needs the user. Use when the user says /pulse, "status", "where are we", "show the board", or asks for a short or glanceable summary of work in progress; and reprint it on your own whenever the state of long-running work changes (a step finishes, something fails, a PR is raised or merged, or you need a decision). Replaces long prose progress reports.
+description: Print a compact markdown status board in the terminal for multi-step or multi-layer work — what is done, what is running, what is blocked, and the one thing that needs the user. Use when the user says /pulse, "status", "where are we", "show the board", or asks for a short or glanceable summary of work in progress; and reprint it on your own whenever the state of long-running work changes (a step finishes, something fails, a PR is raised or merged, or you need a decision). Replaces long prose progress reports.
 ---
 
 # Pulse
 
-The user reads the terminal at a glance. The board is the report: one box, a
-few short lines, nothing they have to parse. Detail exists only when asked for.
+The user reads the terminal at a glance. The board is the report: a title,
+one or two small tables, nothing they have to parse. Detail exists only when
+asked for.
 
 ## The shape
 
-Print it inside a `text` code fence so the columns hold. Inner width is fixed
-at 58 characters; pad every line with spaces so the right border lines up.
+Print plain markdown, never inside a code fence, so the links render.
 
-```text
-╭─ <project or task name> ─────────────────────────────────╮
-│                                                          │
-│  ◆  1  CSV export                needs you               │
-│  ·  2  PDF export                queued                  │
-│  ·  3  Email delivery            queued                  │
-│                                                          │
-├─ Layer 1 ────────────────────────────────────────────────┤
-│                                                          │
-│  build    ✔  done                                        │
-│  tests    ✔  212 passing                                 │
-│  browser  ✔  export downloads in 2s                      │
-│  review   ✖  dates show in the wrong timezone            │
-│  PR       ·  not raised                                  │
-│  merge    ·  —                                           │
-│                                                          │
-├─ Needs you ──────────────────────────────────────────────┤
-│                                                          │
-│  Convert export dates to UTC, or to the                  │
-│  account's timezone?                  UTC / account      │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-```
+**Checkout rework**
 
-Three sections, top to bottom:
+| | # | Item | State |
+|---|---|---|---|
+| ◆ | [#81](https://github.com/acme/shop/pull/81) | CSV export | needs you |
+| · | [#82](https://github.com/acme/shop/pull/82) | PDF export | queued |
+| · | [#83](https://github.com/acme/shop/pull/83) | Email delivery | queued |
 
-1. **The queue** — every unit of work (layer, PR, phase), numbered in order,
-   one line each: symbol, number, name, state in one or two words.
-2. **The active unit** — its steps, one line each: step name, symbol, a fact.
-   Use the steps that are real for this work; build / tests / browser /
-   review / PR / merge is the usual set for code. Omit this section when
-   nothing is active.
-3. **Needs you** — the single decision or action blocking progress, phrased
+| Step | | Fact |
+|---|---|---|
+| build | ✔ | done |
+| tests | ✔ | 212 passing |
+| browser | ✔ | export downloads in 2s |
+| review | ✖ | dates show in the wrong timezone |
+| PR | ✔ | [#81](https://github.com/acme/shop/pull/81) raised |
+| merge | · | — |
+
+**Needs you:** Convert export dates to UTC, or to the account's timezone? — UTC / account
+
+Top to bottom:
+
+1. **Title** — a short bold line naming the project or task.
+2. **The queue table** — every unit of work (layer, PR, phase) in order, one
+   row each: symbol, number, name, state in one or two words.
+3. **The active unit's steps table** — one row per step: step name, symbol, a
+   fact. Use the steps that are real for this work; build / tests / browser /
+   review / PR / merge is the usual set for code. Omit it when nothing is
+   active.
+4. **Needs you** — the single decision or action blocking progress, phrased
    as a question with its answers (`yes / no`, or two or three named
-   options). Omit the section entirely when nothing is needed.
+   options), as `**Needs you:** <question> — answers`. Omit the line entirely
+   when nothing is needed.
 
 ## Symbols
 
-Only these, because each is one column wide in a terminal. No emoji: most
-render two columns wide and break the right border.
+Only these.
 
 | Symbol | Means |
 |---|---|
@@ -76,8 +72,11 @@ render two columns wide and break the right border.
   the one that unblocks the most and hold the rest.
 - **Keep it under about 22 lines.** More than six queue items: show the
   active one, the next two, and `· +N more queued`.
-- **Truncate, never wrap, inside a row.** A fact that does not fit in the row
-  is too long; shorten it. Only the Needs you text may run to a second line.
+- **Every reference is a link.** Every PR, issue, run or commit in the board
+  is a markdown link, e.g. `[#81](https://github.com/<owner>/<repo>/pull/81)`,
+  never a bare number.
+- **Keep cells short.** A fact that does not fit in a cell is too long;
+  shorten it.
 - **Nothing above the board, at most two lines below it.** The lines below
   are for something that cannot wait and does not fit a row — a risk the user
   must know about now. Otherwise print the board alone.

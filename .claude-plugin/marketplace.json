@@ -46,7 +46,7 @@
     {
       "name": "pulse",
       "source": "./plugins/pulse",
-      "description": "A compact boxed status board in the terminal for multi-step work: what is done, running, blocked, and the one thing that needs you. Replaces long prose progress reports."
+      "description": "A compact markdown status board in the terminal for multi-step work: what is done, running, blocked, and the one thing that needs you. Replaces long prose progress reports."
     },
     {
       "name": "verify",
