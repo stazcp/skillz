@@ -60,17 +60,23 @@ Before a finding goes anywhere near the draft, it has to pass all three:
 2. **Is it the PR's doing?** Patterns that already exist in the codebase are not the author's fault. Counting existing call sites is context, not a finding.
 3. **Would it change the reviewer's verdict or the author's next edit?** If the honest answer is "probably nothing", drop it.
 
-Default to 0 to 3 findings. Say plainly what a finding does *not* show (a typed literal the compiler already checks, a pattern that predates the PR) and never write the stronger version. If the author or the user pushes back and the point turns out weak, concede and drop it. Don't defend it or look for a new angle.
+**Cost, performance and efficiency need a demonstrated impact**: a hot path, a measurable load or a latency users would notice. Redundant work on a cold or rate-limited path is not a finding, even when it's true. Nor are "unused field", "could be simpler" or "reuses a heavier function than needed", unless one of them breaks the PR's claim.
+
+0 is normal: most PRs should get no findings. At most 3. Say plainly what a finding does *not* show (a typed literal the compiler already checks, a pattern that predates the PR) and never write the stronger version. If the author or the user pushes back and the point turns out weak, concede and drop it. Don't defend it or look for a new angle.
 
 ## 4. Verify each finding independently
 
-The reviewer can't check the code, so they are trusting you. **Each finding that could lead to a change request gets a separate agent whose job is to break it.** Give it the finding and the head sha, not your reasoning. It returns `holds` or `refuted`, the strongest reason, and the `file:line` evidence.
+The reviewer can't check the code, so they are trusting you. **Each finding that could lead to a change request gets a separate agent whose job is to break it.** Give it the finding, the head sha and the relevance bar from step 3, not your reasoning. It tests whether the finding is true **and** whether it matters: a true finding on a path nobody hits is still refuted. It returns `holds`, `refuted (false)` or `refuted (irrelevant)`, the strongest reason, and the `file:line` evidence.
 
-- `refuted`: drop it, and tell the user in one line that you dropped it and why.
+- Only `holds` reaches the user.
+- `refuted (false)` or `refuted (irrelevant)`: drop it, and tell the user in one line that you dropped it and why.
+- A dropped finding, here or at the relevance bar, gets only that one line: no wording to post, and no offer to raise it anyway as a nit or optional comment.
 - Can't be settled from the code (depends on runtime config, production data, intent): keep it, mark it **unverified**, and phrase it as a question.
 - Nits and style need no verifier.
 
 ## 5. Write the findings for someone who can't read the code
+
+One last test before writing each finding: if the reviewer asks "is this relevant?", can you say yes without hedging? If not, drop it.
 
 Each finding in this shape:
 
