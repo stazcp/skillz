@@ -126,7 +126,7 @@ Never approve on the user's behalf unless they ask for an approval in those word
 ## What the user gets
 
 1. The plain-language explanation (step 2).
-2. The findings (step 5), plus one line for each dropped finding.
+2. The findings (step 5), plus one line for each dropped finding. In the terminal, summarise each finding as one line, `file:L42: bug|risk|nit|q: <problem>. <fix>.`; the step 5 write-up and the posted draft keep their own shape.
 3. The draft review, and: "post this, edit it, or drop anything?" With no findings, only: "approve with no comment?"
 
 Keep it readable in a few minutes. The reviewer's time is what this skill exists to save.
