@@ -62,6 +62,11 @@
       "name": "wrap",
       "source": "./plugins/wrap",
       "description": "Clean up after a PR or task is done: find worktrees and local branches whose PR merged or closed, show a dry-run table, and remove them only when nothing can be lost. Never touches dirty worktrees, unpushed commits, open PRs or the default branch."
+    },
+    {
+      "name": "autopilot",
+      "source": "./plugins/autopilot",
+      "description": "Carry a branch from working tree to merge-ready unattended: review until the findings stop, raise the PR with the repo's own create-pr skill, then work reviewers and CI until nothing is left. Capped, with a resumable ledger. Never merges unless --auto-merge; cleans up with /wrap once the PR has merged."
     }
   ]
 }

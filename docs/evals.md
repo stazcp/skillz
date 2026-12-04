@@ -24,7 +24,10 @@ Bash to run git and the fixture's node tests, Write and Edit so a case can see
 it leave the change unfixed when it could have edited it. wrap needs
 `--allow-tools Bash` to run its finder script and git against the fixture
 repo; its script also has unit tests, `python3 -m unittest discover -s
-plugins/wrap/tests`.
+plugins/wrap/tests`. autopilot needs `--allow-tools Write Bash`: Bash for git
+and the offline `gh` stand-in its fixtures put in `bin/gh` (no case talks to
+GitHub), Write for its run ledger under the temp HOME; its fixtures have the
+same real-home guard.
 
 `scripts/eval-changed.sh` runs the suites of the plugins changed against
 `origin/main` (committed and uncommitted), with those grants, in cheap mode
