@@ -1,0 +1,9 @@
+{
+  "name": "wrap",
+  "version": "0.1.0",
+  "description": "Clean up after a PR or task is done: find worktrees and local branches whose PR merged or closed, show a dry-run table, and remove them only when nothing can be lost. Never touches dirty worktrees, unpushed commits, open PRs or the default branch.",
+  "author": { "name": "Staz Christodoulakis", "url": "https://staz.ai" },
+  "homepage": "https://github.com/stazcp/skillz",
+  "repository": "https://github.com/stazcp/skillz",
+  "license": "MIT"
+}

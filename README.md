@@ -20,7 +20,9 @@ except where the table says so.
 | [standup](#standup) | A Yesterday / Today / Blockers report from your real GitHub activity |
 | [coach](#coach) | A career coach with memory, kept in your brain vault (needs brain) |
 | [pulse](#pulse) | A boxed status board in the terminal for multi-step work |
+| [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (standalone; uses orc's tiers and `/autopilot` if installed) |
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
+| [wrap](#wrap) | Clean up worktrees and branches once their PR is done, from a dry-run table; never removes anything that could lose work |
 
 With orc and orc-ledger installed, the prompt shows what is out right now:
 
@@ -40,7 +42,9 @@ With orc and orc-ledger installed, the prompt shows what is out right now:
 /plugin install standup@staz
 /plugin install coach@staz
 /plugin install pulse@staz
+/plugin install executioner@staz
 /plugin install verify@staz
+/plugin install wrap@staz
 ```
 
 Or, from a checkout of this repo, install them all in one go:
@@ -276,6 +280,19 @@ and detail only when you ask for a row.
 ╰──────────────────────────────────────────────────────────╯
 ```
 
+## executioner
+
+Take an issue to a draft PR and stay out of your way until a human is needed.
+
+| | |
+|---|---|
+| `/executioner <issue>` | Run the issue to a draft PR with CI green and all review feedback addressed |
+
+It checks nobody else is already fixing the issue, cuts a worktree, has a
+strong agent (an `orc` tier, if you have orc) implement, test and verify the fix, then shepherds the
+PR through CI and review (via `/autopilot` if you have it). A stuck agent escalates to a stronger one before you
+hear about it. It never merges.
+
 ## verify
 
 `/verify:verify` checks the change you have now, once, the way an engineer
@@ -303,6 +320,36 @@ exercised; `no`, a check of the target failed (even if another passed) or
 there was nothing to check at all. A commit range or PR that is not the checked-out
 HEAD is read, not run, so it gets at most `partial`.
 
+## wrap
+
+Clean up after a PR or task is done, so worktrees and branches don't pile up.
+
+| | |
+|---|---|
+| `/wrap` | The repo you are in: show what it would remove, then ask |
+| `/wrap --all [DIR]` | Every repo under DIR (default: the folder holding this repo, where sibling worktrees live) |
+| `/wrap <path> ...` | Those repos, or every repo under those folders |
+| `/wrap --yes <branch>` | Remove just that branch and its worktree without asking, for chaining |
+| `/wrap --note` | Also write a done / open / decisions note to `~/.wrap/notes/`, outside any repo |
+
+It finds worktrees and local branches whose PR merged or closed, whose
+upstream is gone, or that are fully merged into the default branch. PR state
+comes from `gh`, so squash merges count. It prints a dry-run table first
+(branch, PR and state, action, reason) and removes only on your OK or
+`--yes`, with `git worktree remove` (never `--force`) and `git branch -D`.
+
+Kept every time, with the reason: a worktree with uncommitted or untracked
+changes, a branch with commits on no remote or after its PR's last head, a
+branch with an open PR, the primary worktree, the current branch and the
+default branch. Remote branches are only offered, and only when the PR merged
+and the repo didn't delete them. A skill that carries a PR to merge can end
+with `/wrap --yes <branch>` once it sees the merge.
+
+The finder is a small Python script, `plugins/wrap/skills/wrap/scripts/wrap.py`
+(`scan` and `apply`), with unit tests in `plugins/wrap/tests`. `git worktree`
+and `gh` may need to run outside a sandbox; wrap says so rather than working
+around a denial.
+
 ## Private settings
 
 Some skills read optional private settings from one folder: `$SKILLZ_CONTEXT`,
@@ -325,6 +372,7 @@ symlink it to `~/.config/skillz`. `brain` keeps its vault specs separately, in
 ## Development
 
 Each skill plugin has a `claude plugin eval` suite, and a mod has unit tests.
+wrap's script also has unit tests: `python3 -m unittest discover -s plugins/wrap/tests`.
 `scripts/eval-changed.sh` runs the suites of whatever a branch changed, and CI
 runs it on every pull request. See [docs/evals.md](docs/evals.md).
 

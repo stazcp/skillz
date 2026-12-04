@@ -52,6 +52,16 @@
       "name": "verify",
       "source": "./plugins/verify",
       "description": "A one-shot check of the current change, the way an engineer double-checks before submitting: the strongest check there is, a test only when the change calls for one, labelled evidence, and a final VERIFIED: yes | partial | no line. Never fixes, commits or pushes."
+    },
+    {
+      "name": "executioner",
+      "source": "./plugins/executioner",
+      "description": "Executioner: take an issue to a draft PR with CI green and all review feedback addressed, unattended, with subagents, and come back only when a human is needed. Never merges."
+    },
+    {
+      "name": "wrap",
+      "source": "./plugins/wrap",
+      "description": "Clean up after a PR or task is done: find worktrees and local branches whose PR merged or closed, show a dry-run table, and remove them only when nothing can be lost. Never touches dirty worktrees, unpushed commits, open PRs or the default branch."
     }
   ]
 }

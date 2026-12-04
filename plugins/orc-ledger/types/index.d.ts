@@ -9,6 +9,8 @@ export type TreeAgent = {
   type: string
   /** The dispatch's short description of the task. */
   label: string
+  /** A resumed run, which its turn ending marks back: it may send no report. */
+  isResumed?: true
 }
 
 /** One workflow run: its name and how many of its stages have started and come back. */

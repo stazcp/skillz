@@ -113,6 +113,13 @@ test('the row shows what is out right now, per tier', async ($, on) => {
   }
   expect(await row()).toBe('')
 
+  // An agent that wakes by itself after its hand-back (its own background work
+  // finished) runs again, and its run ending with no second report is it back.
+  await $.agent.spawn({ ...SPAWN, resume: { agentId: 'a3' } as never })
+  expect(await row()).toBe('◆ orc cheap 1')
+  await $.turn.complete({ ...TURN, agentId: 'a3' })
+  expect(await row()).toBe('')
+
   // No turn's end says anything: the row and orc's own last line are enough.
   await $.turn.complete({ ...TURN, agentId: 'a1' })
   await $.agent.spawn(SPAWN) // a4, still out below

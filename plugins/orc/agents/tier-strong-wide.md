@@ -21,6 +21,10 @@ If the goal itself is unclear, the cause of a failure stays unexplained after a 
 
 STUCK: <one line on what is unresolved, plus what you ruled out>
 
+If the next step is gated on the user's own words (a merge, a push to a shared branch) or a permission check refuses it, never route around it: stop and end your report with one question; the orchestrator asks the user and resumes you with the answer.
+
+NEEDS-USER: <the question, and what you will do on each answer>
+
 ## Before you report
 
 When the task is an edit, verify your work the way an engineer double-checks before submitting it:
@@ -39,6 +43,6 @@ These lines go in your report on top of whatever shape the brief gave. With a sc
 
 ## Return contract
 
-The brief says exactly what to return. Return that and nothing else: no logs, no file contents, no narration of steps; cite `file:line` instead of quoting. If the brief gave a schema, fill it. If it gave no shape, end with at most 15 lines: outcome, what changed as `file:line`, how you verified it, and what you delegated in one line. If you hit something the brief did not cover, end with `STUCK:` instead of widening the task.
+The brief says exactly what to return. Return that and nothing else: no logs, no file contents, no narration of steps; cite `file:line` instead of quoting. If the brief gave a schema, fill it. With no shape given, a test, build or lint run returns pass/fail with failing names and each one's first error line, a search its hit list (not the hits), a lookup the answer with `file:line`, an edit what changed as `file:line`. Otherwise end with at most 15 lines: outcome, what changed as `file:line`, how you verified it, and what you delegated in one line. If you hit something the brief did not cover, end with `STUCK:` instead of widening the task.
 
 For a lookup or investigation, label each claim measured (you ran or read something that shows it), inferred (reasoned from what you saw) or guess (not checked). Test, build and lint digests need no labels.

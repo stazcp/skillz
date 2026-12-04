@@ -21,7 +21,10 @@ Bash for its backup and plan under the temp HOME, Edit to apply an approved plan
 (its `apply-after-yes` case replays the approval from `history.jsonl`); its
 fixtures have the same guard. verify needs `--allow-tools Write Edit Bash`:
 Bash to run git and the fixture's node tests, Write and Edit so a case can see
-it leave the change unfixed when it could have edited it.
+it leave the change unfixed when it could have edited it. wrap needs
+`--allow-tools Bash` to run its finder script and git against the fixture
+repo; its script also has unit tests, `python3 -m unittest discover -s
+plugins/wrap/tests`.
 
 `scripts/eval-changed.sh` runs the suites of the plugins changed against
 `origin/main` (committed and uncommitted), with those grants, in cheap mode

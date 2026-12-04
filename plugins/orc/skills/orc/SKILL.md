@@ -46,8 +46,9 @@ commit, PR, `gh` or Slack action with only the checks that action itself
 needs, a small edit), do it here. If it needs reading, searching or running
 anything, even one Grep, an Agent on the tier you pick (orc:tier-cheap to
 read a few files, orc:tier-fast or up for `gh` or git reads); the one
-exception is a single targeted Read of a `file:line` a worker cited, to check
-its claim.
+exception is one targeted Read of a known `file:line` or small known file,
+when its brief would cost more than the read. A looping task or skill
+(`/autopilot`, review/fix cycles, CI carrying) goes whole to one worker.
 Ask only when the rules themselves say to: a Workflow without standing
 authorization, the first dispatch on a model stronger than the session's, or
 a shape that could go either way where the difference matters.
