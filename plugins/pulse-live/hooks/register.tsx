@@ -26,7 +26,8 @@ const PANE = 'pulse-live'
 const TITLE = 'Pulse'
 // The fewest cells a drawing is sized to, whatever the surface says it has.
 const NARROW = 20
-const NO_RECORD = 'No pulse record yet: one is written when a turn ends.'
+const NO_RECORD =
+  'No pulse record for this chat. One is written at each turn end, though never in a hosted session.'
 
 const prCache = atom({ plugin: 'pulse-live', key: 'prCache' } as const, {} as PrCache, {
   shape: 'pr-cache-1',
@@ -178,15 +179,18 @@ let last: (Pick<Auto, 'turn' | 'lastTurnAt'> & { sessionId: string }) | undefine
 // One write at a time, so two never cross in the file.
 let writing: Promise<unknown> = Promise.resolve()
 // The chat a /clear or a resume just ended. A write of its record still on
-// its way (one waiting on `gh`, say) is no longer this process's to draw.
+// its way (one waiting on `gh`, say) may land in its file, and is no longer
+// this process's to draw.
 let ended: string | undefined
 
 /**
- * Writes this chat's record, and answers with the folder and branch it is on.
- * Every read that fails leaves its field out. `turn` is how a turn just
- * ended; with none (a start, a rewrite) the record keeps what it said.
+ * Writes this chat's record, and answers with the chat, folder and branch it
+ * is on. Every read that fails leaves its field out. `turn` is how a turn
+ * just ended; with none (a start, a rewrite) the record keeps what it said.
+ * `only` names the chat a rewrite is for: by the time it runs, a /clear or a
+ * resume may have put another in its place, and then nothing is written.
  */
-const write = async ($: EngineInterface, turn?: Auto['turn']) => {
+const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => {
   const [sessionId, cwd, info, home, agents, at] = await Promise.all([
     $.session.id(),
     $.session.cwd(),
@@ -197,6 +201,7 @@ const write = async ($: EngineInterface, turn?: Auto['turn']) => {
   ])
   // A hosted session's disk is not the person's, and no home is nowhere to write.
   if (home === undefined || home === '' || info.isHosted === true) return undefined
+  if (only !== undefined && sessionId !== only) return undefined
 
   const file = `${home}/.claude/pulse/sessions/${sessionId}.json`
   const now = new Date(at).toISOString()
@@ -288,11 +293,11 @@ const write = async ($: EngineInterface, turn?: Auto['turn']) => {
   // can meet the file part written and must keep its last good copy.
   await $.fs.write(file, `${JSON.stringify(pulse, null, 2)}\n`)
 
-  return { cwd, branch: git?.branch }
+  return { sessionId, cwd, branch: git?.branch }
 }
 
-const queued = ($: EngineInterface, turn?: Auto['turn']) => {
-  const next = writing.then(() => write($, turn))
+const queued = ($: EngineInterface, turn?: Auto['turn'], only?: string) => {
+  const next = writing.then(() => write($, turn, only))
   writing = next.catch(() => undefined)
 
   return next
@@ -300,14 +305,15 @@ const queued = ($: EngineInterface, turn?: Auto['turn']) => {
 
 /**
  * Writes the record from what is at hand, which is all the event waits for,
- * then lets `gh` be asked behind it: a new answer writes the record again.
+ * then lets `gh` be asked behind it: a new answer writes the record again,
+ * for the chat that asked and no other.
  */
 const record = async ($: EngineInterface, turn?: Auto['turn']) => {
   const on = await queued($, turn)
   if (on?.branch === undefined) return
-  const { cwd, branch } = on
+  const { sessionId, cwd, branch } = on
   void refresh($, cwd, branch)
-    .then(isNew => (isNew ? queued($) : undefined))
+    .then(isNew => (isNew ? queued($, undefined, sessionId) : undefined))
     .catch(() => undefined)
 }
 

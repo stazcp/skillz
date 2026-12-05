@@ -365,7 +365,9 @@ test('the pane with no board says so, and with no record says that', async ($, o
   const { world } = host(on, { agents: [] })
 
   // Opened before anything was written.
-  expect((await paneOn($)).lines).toEqual(['No pulse record yet: one is written when a turn ends.'])
+  expect((await paneOn($)).lines).toEqual([
+    'No pulse record for this chat. One is written at each turn end, though never in a hosted session.',
+  ])
 
   // Outside git there is never a board, and little else to say.
   await $.turn.complete(TURN)
@@ -440,29 +442,59 @@ test("with another mod's row above the prompt, each draws its own", { plugins: [
 test('a /clear takes the row away until the new chat has its record', async ($, on) => {
   const { clock, world, pulse } = host(on, { ...REPO, board: JSON.stringify(BUSY), ghMs: 5_000 })
 
-  // The turn ends with `gh` still out, and the person clears the chat.
+  // The turn ends with `gh` still out, and the person clears the chat: the
+  // process goes on under another id, with no start of its own.
   await $.turn.complete(TURN)
   expect(await rowOn($)).toMatch(/^◆ lumen/)
   await $.session.end({ ...END, reason: 'clear' })
+  world.sessionId = 's-0002'
   expect(await rowOn($)).toBe('')
 
-  // The old chat's `gh` answer still lands in its file, and not in the row.
+  // The old chat's `gh` answer is not the new chat's to draw or to record.
   await clock.advance(5_000)
-  expect(pulse().auto.pr.number).toBe(12)
   expect(await rowOn($)).toBe('')
+  expect(pulse('s-0002')).toBeUndefined()
 
   // The new chat's first turn end brings its own.
-  world.sessionId = 's-0002'
   await $.turn.complete(TURN)
+  await clock.settle()
   expect(await rowOn($)).toMatch(/^◆ lumen {2}Search rework/)
+  expect(pulse('s-0002').auto.pr.number).toBe(12)
 
-  // A resume is another chat too; leaving is not.
+  // A resume is another chat too. Should the ended chat's id still answer
+  // when `gh` comes back, its file takes the rewrite and the row does not.
+  await clock.advance(61_000)
+  await $.turn.complete(TURN)
   await $.session.end({ ...END, sessionId: 's-0002', reason: 'resume' })
   expect(await rowOn($)).toBe('')
+  await clock.advance(5_000)
+  expect(pulse('s-0002').updatedAt).toBe('2026-01-01T12:01:11.000Z')
+  expect(await rowOn($)).toBe('')
+
+  // Leaving is not another chat: the row stays to the end.
   world.sessionId = SESSION
   await $.turn.complete(TURN)
   await $.session.end({ ...END, reason: 'other' })
   expect(await rowOn($)).toMatch(/^◆ lumen/)
+})
+
+test('a drawing that is up redraws when the record changes', async ($, on) => {
+  const { world } = host(on, { ...REPO, board: JSON.stringify(BUSY) })
+  await $.turn.complete(TURN)
+
+  // Both stay mounted across the turn end, as on a screen.
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await band.find({ type: 'Box' }))?.text).toMatch(/Search rework {2}✔3 ▶1 ✖1 ·1/)
+  expect(await pane.find({ type: 'Text', text: /being raised/ })).toBeDefined()
+
+  world.board = JSON.stringify({ ...BUSY, title: 'Search shipped', steps: [], needsYou: undefined })
+  await $.turn.complete(TURN)
+  expect((await band.find({ type: 'Box' }))?.text).toBe('◆ lumen  Search shipped  ◆1 ·1')
+  expect(await pane.find({ type: 'Text', text: /being raised/ })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: /Search shipped/ })).toBeDefined()
+  await band.unmount()
+  await pane.unmount()
 })
 
 test('the row needs no disk, and a hosted session has none', async ($, on) => {
