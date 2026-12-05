@@ -101,6 +101,16 @@ writing anything:
   them): do not touch them. Show the list and ask: write beside them under
   another folder name, or replace the files named? With nobody to answer (a
   headless run), write nothing and end with that question.
+- **The repo already has internal docs of this kind somewhere else** (the
+  survey says a folder already looks like a hand-written set: pages on the
+  architecture, the structure, the data model): a second set beside it
+  would say everything twice, and the two would drift apart. Write nothing
+  yet. Show what is there and ask which the user wants: keep theirs and
+  only check it (`check --docs <folder>` works on any Markdown, and shows
+  what it would take to bring that set under the checker), write the new
+  set beside it, or replace it. Say in the same question that an existing
+  `AGENTS.md` or `CLAUDE.md` would get the pointer block. With nobody to
+  answer, end with the question.
 - **Other docs anywhere in the repo** (a README, a docs site, decision
   records): read them as claims to verify against the code, link to them
   where they are right, and never edit them. Where one is wrong or out of

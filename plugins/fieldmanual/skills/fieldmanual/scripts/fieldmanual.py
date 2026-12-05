@@ -92,6 +92,9 @@ ENV_EXAMPLE_NAMES = {
 TEST_SEGMENTS = {"test", "tests", "__tests__", "spec", "specs", "e2e", "testing"}
 EXAMPLE_SEGMENTS = {"examples", "example", "samples", "sample", "demo", "demos", "fixtures", "benchmarks", "archive"}
 GENERATED_SEGMENTS = {"generated", "__generated__", "openapi", "codegen", "gen", "pb", "swagger", "autogen"}
+INTERNAL_DOC_RE = re.compile(
+    r"(?i)^(architecture|(folder[-_ ]?)?structure|data[-_ ]?model|decisions?|design|internals?|"
+    r"overview|how[-_ ]it[-_ ]works|adapters?|security)$")
 TEST_FILE_RE = re.compile(r"(\.(spec|test|stories)\.[A-Za-z0-9]+$)|(_test\.[A-Za-z0-9]+$)|(^|/)test_[^/]+$|\.d\.ts$")
 LOCKFILES = {
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock",
@@ -372,6 +375,14 @@ def survey(root):
     if stamped and not read_stamp(root, f"{stamped}/README.md")[0]:
         stamped = None
     in_target = [f for f in files if f.startswith(DEFAULT_DOCS + "/")]
+    # two or more pages with internal-doc names in one folder: someone already wrote a set
+    by_folder = defaultdict(list)
+    for f in docs:
+        folder, _, name = f.rpartition("/")
+        if folder != (stamped or DEFAULT_DOCS) and not f.startswith((stamped or DEFAULT_DOCS) + "/") \
+                and INTERNAL_DOC_RE.match(name.rsplit(".", 1)[0]):
+            by_folder[folder or "."].append(f)
+    existing_sets = {k: v for k, v in by_folder.items() if len(v) >= 2}
 
     churn = []
     log = run_git(root, "log", "--relative", "--since=12.months", "--name-only", "--pretty=format:", "-n", "2000")
@@ -410,6 +421,7 @@ def survey(root):
         "agent_files": [f for f in AGENT_FILES if (root / f).exists()],
         "fieldmanual_docs": stamped,
         "target_taken": [] if stamped == DEFAULT_DOCS else in_target[:30],
+        "existing_sets": existing_sets,
         "largest": sorted(sizes.items(), key=lambda kv: -kv[1])[:12],
         "most_changed": churn,
         "top_files": top_files[:40],
@@ -429,6 +441,9 @@ def print_survey(s):
     if s["target_taken"]:
         p(f"{DEFAULT_DOCS}/ already holds files this skill did not write (ask before touching them): "
           + ", ".join(s["target_taken"][:10]))
+    for folder, pages in s["existing_sets"].items():
+        p(f"{folder}/ already looks like a hand-written internal doc set (ask before writing a second "
+          "one beside it): " + ", ".join(pages[:10]))
     p("\n## manifests")
     for m in s["manifests"]:
         p(f"- {m['path']}" + (f" ({m['notes']})" if m["notes"] else ""))
@@ -513,6 +528,10 @@ def looks_like_path(path, root_entries):
     first = path.split("/", 1)[0]
     if first in SKIP_DIRS:
         return False
+    if "*" in path:
+        # a pattern under a folder this repo does not have describes files
+        # somewhere else (run-time data, another repo), not a claim about this one
+        return first in root_entries
     if path.endswith("/"):
         return True
     last = path.rstrip("/").rsplit("/", 1)[-1]

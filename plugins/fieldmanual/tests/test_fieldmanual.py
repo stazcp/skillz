@@ -216,6 +216,11 @@ class CheckTest(Base):
         self.assertEqual(len(r["errors"]), 1, r["errors"])
         self.assertIn("src/*.py", r["errors"][0][2])
 
+    def test_glob_under_a_folder_the_repo_lacks_is_not_a_claim(self):
+        # a pattern for run-time files kept elsewhere, not a path in this repo
+        r = self.arch("Each run writes `runs/job-*.meta.json` under the data folder.")
+        self.assertEqual(r["errors"], [], r["errors"])
+
     def test_relative_links_resolve_from_doc_folder(self):
         r = self.arch("[app](../../src/app.js), [layout](structure.md#layout), "
                       "[site](https://example.com/widgets), [top](#top)\n"
@@ -781,6 +786,24 @@ class SurveyTest(Base):
         p = self.run_cli("survey", "--root", str(self.root))
         self.assertIn("already holds files this skill did not write", p.stdout)
         self.assertNotIn("fieldmanual docs already here", p.stdout)
+
+    def test_hand_written_set_elsewhere_is_reported(self):
+        self.project()
+        self.write("docs/architecture.md", "# Architecture\n")
+        self.write("docs/data-model.md", "# Data model\n")
+        self.write("docs/changelog.md", "# Changes\n")
+        s = fm.survey(self.root)
+        self.assertEqual(s["existing_sets"], {"docs": ["docs/architecture.md", "docs/data-model.md"]})
+        p = self.run_cli("survey", "--root", str(self.root))
+        self.assertIn("already looks like a hand-written internal doc set", p.stdout)
+
+    def test_one_architecture_file_or_a_fieldmanual_set_is_not_a_second_set(self):
+        self.project()
+        self.write("ARCHITECTURE.md", "# Architecture\n")
+        self.assertEqual(fm.survey(self.root)["existing_sets"], {})
+        self.docs()
+        self.write(f"{DOCS}/data-model.md", front() + "# Data model\n")
+        self.assertEqual(fm.survey(self.root)["existing_sets"], {})
 
 
 if __name__ == "__main__":

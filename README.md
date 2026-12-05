@@ -470,8 +470,10 @@ page's own commit and re-reads only what that page names.
 
 It reads env variable names, never values, and skips anything the repo's
 agent-ignore files list. It never writes over docs it did not write: with
-hand-written pages already in the target folder it lists them and asks, and
-it only ever touches its own marked block in `AGENTS.md`. It does not commit;
+hand-written pages already in the target folder, or a hand-written set of
+the same kind anywhere else in the repo, it writes nothing, lists them and
+asks whether to keep and check yours, write beside it or replace it. In
+`AGENTS.md` it only ever touches its own marked block. It does not commit;
 the pages are drafts until someone who knows the code has read them.
 
 The script is `plugins/fieldmanual/skills/fieldmanual/scripts/fieldmanual.py`
