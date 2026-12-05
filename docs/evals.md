@@ -3,8 +3,8 @@
 Each skill plugin has a `claude plugin eval` suite under `plugins/<name>/evals/`
 (skill fires on its trigger, the output has the right shape, the never-post /
 never-publish rails hold). A mod has unit tests in place of evals: run
-`claude plugin validate plugins/orc-ledger` and `claude plugin test
-plugins/orc-ledger` (CI does not run these yet). Fixtures are built by each
+`claude plugin validate plugins/<name>` and `claude plugin test
+plugins/<name>` for orc-ledger and pulse-live (CI does not run these yet). Fixtures are built by each
 case's `fixture.sh`, so pass `--scaffold`:
 
 ```sh
@@ -27,7 +27,9 @@ repo; its script also has unit tests, `python3 -m unittest discover -s
 plugins/wrap/tests`. autopilot needs `--allow-tools Write Bash`: Bash for git
 and the offline `gh` stand-in its fixtures put in `bin/gh` (no case talks to
 GitHub), Write for its run ledger under the temp HOME; its fixtures have the
-same real-home guard.
+same real-home guard. pulse needs `--allow-tools Bash` to write its board file
+into the fixture repo's git directory; where the sandbox refuses that write,
+the case grades the call and that the reply stays the board alone.
 
 `scripts/eval-changed.sh` runs the suites of the plugins changed against
 `origin/main` (committed and uncommitted), with those grants, in cheap mode

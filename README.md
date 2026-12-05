@@ -20,6 +20,7 @@ except where the table says so.
 | [standup](#standup) | A Yesterday / Today / Blockers report from your real GitHub activity |
 | [coach](#coach) | A career coach with memory, kept in your brain vault (needs brain) |
 | [pulse](#pulse) | A markdown status board in the terminal for multi-step work |
+| [pulse-live](#pulse-live) | Optional mod for pulse: one record per chat on disk, kept current at every turn end, for a status row or board app to read |
 | [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (standalone; uses orc's tiers and `/autopilot` if installed) |
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 | [wrap](#wrap) | Clean up worktrees and branches once their PR is done, from a dry-run table; never removes anything that could lose work |
@@ -56,10 +57,12 @@ scripts/install.sh              # every plugin
 scripts/install.sh --with-mods  # every plugin, plus the optional mods
 ```
 
-Mods are optional. A mod is a plugin that runs code inside Claude Code to
-change its interface; the only one here is [orc-ledger](#orc-ledger), a status
-row for orc, which needs Claude Code 2.1.329 or later. They are early access,
-so the plain install leaves them out. `--with-mods` adds them to an existing
+Mods are optional. A mod is a plugin that runs code inside Claude Code, to
+change its interface or to watch a session. There are two here:
+[orc-ledger](#orc-ledger), a status row for orc, which needs Claude Code
+2.1.329 or later, and [pulse-live](#pulse-live), a record of each chat for
+pulse, which needs 2.1.332 or later. They are early access, so the plain
+install leaves them out. `--with-mods` adds them to an existing
 install and leaves out, with a note, any mod your Claude Code is too old for.
 `claude plugin uninstall orc-ledger@staz` takes one off again, and `--dry-run`
 prints the commands without running them.
@@ -281,6 +284,27 @@ and detail only when you ask for a row.
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
 ```
+
+Inside a git repository it also keeps the board in `pulse.json` in the git
+directory (per worktree, never committed), so other tools can show it. That
+write is one Bash command: a session that asks before running Bash asks for
+it too, and when it is refused pulse prints the board and skips the file.
+
+## pulse-live
+
+An optional mod for [pulse](#pulse). When a session starts and at every turn
+end it writes one record per chat to `~/.claude/pulse/sessions/`: the board
+pulse last wrote, plus what code reads for free (branch, changed files, the
+PR and its checks, agents out). A status row or a board app reads the record
+without asking the model. It only watches, and draws nothing yet.
+
+```
+/plugin install pulse-live@staz
+```
+
+It works without pulse, with no board in the record, and needs Claude Code
+2.1.332 or later. See [its README](plugins/pulse-live/README.md) for the
+record's shape and how to read it.
 
 ## executioner
 
