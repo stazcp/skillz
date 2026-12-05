@@ -51,7 +51,7 @@
     {
       "name": "pulse-live",
       "source": "./plugins/pulse-live",
-      "description": "A live row for pulse: one row above the prompt, current at every turn end, with the board pulse last wrote or the branch, PR checks and agents out; /pulse-live shows the whole board in a pane, and one record per chat is kept on disk for a board app. Optional; watches only; needs Claude Code 2.1.332 or later."
+      "description": "A live row for pulse: one row above the prompt, current at every turn end, with the board pulse last wrote or the branch, PR checks and agents out; /pulse-live shows the board in a pane with its question's answers as buttons, and one record per chat is kept on disk for a board app. Optional; acts only on your own press; needs Claude Code 2.1.332 or later."
     },
     {
       "name": "verify",

@@ -286,7 +286,8 @@ and detail only when you ask for a row.
 ```
 
 Inside a git repository it also keeps the board in `pulse.json` in the git
-directory (per worktree, never committed), so other tools can show it. That
+directory (per worktree, never committed, stamped with the chat that wrote
+it), so other tools can show it. That
 write is one Bash command: a session that asks before running Bash asks for
 it too, and when it is refused pulse prints the board and skips the file.
 
@@ -301,16 +302,19 @@ the prompt, with no `/pulse` typed.
 
 | | |
 |---|---|
-| `/pulse-live` | Show the whole board in a pane, or hide it again |
+| `/pulse-live` | Show the board in a pane; again to minimize it, again to hide it |
+| `/pulse-live answer <n>` | Send one of the answers the board's question offers, by its number or its words |
 
 When a session starts and at every turn end, code reads the board pulse last
 wrote, plus what it can read for free (branch, changed files, the PR and its
 checks, agents out). The row shows the board's title, its symbols counted and
 its question, or with no board the branch, PR checks, turn and agents out. A
-board written well before the rest was read says how old it is. The same
+board written well before the rest was read says how old it is. In the pane
+the question's answers are buttons: click one, or press its digit, and it is
+sent as your next prompt, only ever an answer the board offers. The same
 record is kept per chat in `~/.claude/pulse/sessions/`, for a board app to
-read. It only watches, and with orc-ledger installed too, each keeps its own
-row.
+read. It watches, and acts only on your own press or command; with
+orc-ledger installed too, each keeps its own row.
 
 ```
 /plugin install pulse-live@staz

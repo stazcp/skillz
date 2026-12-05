@@ -1,87 +1,8 @@
 import { expect, test } from 'claude-code/testing'
-import type { Plugin, TestBody } from 'claude-code/testing'
+import type { Plugin } from 'claude-code/testing'
 
+import { BAND, BUSY, END, PANE, SURFACES, command, paneOn, rowOn } from './draw'
 import { BOARD, PR, REPO, SESSION, START, STATUS, TURN, host } from './host'
-
-const BAND = {
-  plugin: 'pulse-live',
-  component: 'AbovePrompt',
-  props: {
-    hasSurvey: false,
-    isCollapsed: false,
-    isWorking: false,
-    maxRows: 10,
-    bodyColumns: 80,
-    scroll: { offset: 0, bodyRows: 10 },
-    view: {},
-  },
-} as const
-const PANE = {
-  plugin: 'pulse-live',
-  component: 'Pane',
-  requestId: 'pulse-live',
-  props: {
-    title: 'Pulse',
-    isFocused: false,
-    bodyColumns: 60,
-    placement: 'dock',
-    scroll: { offset: 0, bodyRows: 20 },
-    view: {},
-  },
-} as const
-const RUN = {
-  origin: { kind: 'composer' },
-  presentation: { isFullscreen: true, columns: 100 },
-} as const
-const END = { sessionId: SESSION, resume: {} as never } as const
-const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
-// A board in the middle of its work, written as the turn ended.
-const BUSY = {
-  ...BOARD,
-  steps: [
-    { name: 'build', sym: '✔', fact: 'done' },
-    { name: 'tests', sym: '✔', fact: '40 passing' },
-    { name: 'browser', sym: '✔', fact: 'results load in 1s' },
-    { name: 'review', sym: '✖', fact: 'results ignore the locale' },
-    { name: 'PR', sym: '▶', fact: 'being raised' },
-    { name: 'merge', sym: '·', fact: '—' },
-  ],
-  writtenAt: '2026-01-01T12:00:00Z',
-}
-
-type Engine = Parameters<TestBody>[0]
-
-/** What the row reads as on a surface: its text, or '' when it is not drawn. */
-const rowOn = async (
-  $: Engine,
-  props: { hasSurvey?: boolean; isWorking?: boolean; bodyColumns?: number } = {},
-  surface: (typeof SURFACES)[number] = 'terminal',
-) => {
-  const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, ...props }, surface })
-  const text = (await ui.find({ type: 'Box' }))?.text ?? ''
-  await ui.unmount()
-
-  return text
-}
-
-/** Every line the pane draws on a surface, top to bottom. */
-const paneOn = async (
-  $: Engine,
-  props: { bodyColumns?: number; placement?: 'dock' | 'inline' | 'widget' } = {},
-  surface: (typeof SURFACES)[number] = 'terminal',
-) => {
-  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, ...props }, surface })
-  const [, ...lines] = await ui.findAll({ type: 'Box' })
-  const links = await ui.findAll({ type: 'Link' })
-  await ui.unmount()
-
-  return {
-    lines: lines.map(line => line.text.trimEnd()),
-    links: links.map(link => [link.text, link.props.href]),
-  }
-}
-
-const toggle = ($: Engine) => $.command.run({ command: 'pulse-live', args: '', ...RUN })
 
 test('the row shows the board: title, symbols counted, and the question', async ($, on) => {
   host(on, { ...REPO, board: JSON.stringify(BUSY) })
@@ -254,15 +175,15 @@ test('the row stays one row: long text is cut to the band, and kept on one line'
   expect(await rowOn($, { bodyColumns: 0 })).toBe('◆ lumen  検索を作り…')
 })
 
-test('/pulse-live shows the whole board in a pane, and hides it again', async ($, on) => {
+test('/pulse-live shows the whole board in a pane, minimizes it, then hides it', async ($, on) => {
   const { clock, panes, world } = host(on, { ...REPO, board: JSON.stringify(BUSY) })
   await $.session.start(START)
   await clock.settle()
 
-  expect((await toggle($)).text).toBe('Pulse board shown. /pulse-live hides it.')
+  expect(await command($)).toBe('Pulse board shown. /pulse-live minimizes it.')
   expect([...panes]).toEqual(['pulse-live'])
   for (const surface of SURFACES) {
-    const { lines, links } = await paneOn($, {}, surface)
+    const { lines, links, control } = await paneOn($, {}, surface)
     expect(lines).toEqual([
       '◆ lumen  Search rework',
       'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · 2 agents out',
@@ -278,40 +199,166 @@ test('/pulse-live shows the whole board in a pane, and hides it again', async ($
       '· merge    —',
       '',
       'Needs you: Fix locale here or later?',
-      'here / later',
+      // Each answer the board offers is a button, pressed by its digit.
+      '[1: here]  [2: later]',
     ])
     // The references are links, to where the board and `gh` said.
     expect(links).toEqual([
       ['#12', PR.url],
       ['#12', BOARD.units[0]?.url],
     ])
+    expect(control).toBe('minimize')
   }
+  // While the pane is up it has all the row has, so the row is not drawn.
+  expect(await rowOn($)).toBe('')
 
-  // The same command hides it.
-  expect((await toggle($)).text).toBe('Pulse board hidden.')
-  expect([...panes]).toEqual([])
-
-  // Closed by the person's own mark, it is shown again, not hidden twice.
-  await toggle($)
-  panes.clear()
-  expect((await toggle($)).text).toBe('Pulse board shown. /pulse-live hides it.')
+  // The same command minimizes it: the head with the symbols counted, the
+  // row to look at first, and the question with its answers.
+  expect(await command($)).toBe('Pulse board minimized. /pulse-live hides it.')
   expect([...panes]).toEqual(['pulse-live'])
-  await toggle($)
+  for (const surface of SURFACES) {
+    const { lines, control } = await paneOn($, {}, surface)
+    expect(lines).toEqual([
+      '◆ lumen  Search rework  ✔3 ▶1 ✖1 ·1',
+      '◆ Search  needs you  #12',
+      'Needs you: Fix locale here or later?',
+      '[1: here]  [2: later]',
+    ])
+    expect(control).toBe('expand')
+  }
+  expect(await rowOn($)).toBe('')
+
+  // And then hides it, and the row is back.
+  expect(await command($)).toBe('Pulse board hidden.')
+  expect([...panes]).toEqual([])
+  expect(await rowOn($)).toMatch(/^◆ lumen {2}Search rework/)
+
+  // Gone from the engine's list while minimized (the person's own close),
+  // it is shown again, whole, not hidden a second time.
+  await command($)
+  await command($)
+  panes.clear()
+  expect(await command($)).toBe('Pulse board shown. /pulse-live minimizes it.')
+  expect((await paneOn($)).control).toBe('minimize')
 
   // Behind another plugin's pane, a tab nobody sees, it is brought back.
-  await toggle($)
   world.isBehind = true
-  expect((await toggle($)).text).toBe('Pulse board shown. /pulse-live hides it.')
+  expect(await command($)).toBe('Pulse board shown. /pulse-live minimizes it.')
   expect([...panes]).toEqual(['pulse-live'])
-  expect((await toggle($)).text).toBe('Pulse board hidden.')
+  await command($)
+  expect(await command($)).toBe('Pulse board hidden.')
 
   // Where nothing draws a pane (a run with no screen), the answer says so,
-  // each time: an undrawn pane is never "hidden".
+  // each time, and the row is left as it was.
   world.unplaced = 'no-surface'
   for (const _ of [1, 2]) {
-    expect((await toggle($)).text).toBe('Pulse board opened, but nothing draws it here yet: no-surface')
+    expect(await command($)).toBe('Pulse board opened, but nothing draws it here yet: no-surface')
     expect([...panes]).toEqual(['pulse-live'])
   }
+  expect(await rowOn($)).toMatch(/^◆ lumen/)
+
+  // Anything else after the command is not guessed at.
+  expect(await command($, 'bigger')).toBe('Usage: /pulse-live, or /pulse-live answer <number or answer>')
+})
+
+test("the pane's own control minimizes and expands it", async ($, on) => {
+  host(on, { ...REPO, board: JSON.stringify(BUSY) })
+  await $.turn.complete(TURN)
+  await command($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Button', key: 'size' }))?.props).toMatchObject({ label: 'minimize', hotkey: 'm' })
+  await ui.press({ key: 'size' })
+  expect((await ui.find({ type: 'Button', key: 'size' }))?.props.label).toBe('expand')
+  expect(await ui.find({ type: 'Text', text: /being raised/ })).toBeUndefined()
+  await ui.press({ key: 'size' })
+  expect(await ui.find({ type: 'Text', text: /being raised/ })).toBeDefined()
+  await ui.unmount()
+
+  // Minimized is where the command takes it from: next it hides.
+  const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await again.press({ key: 'size' })
+  await again.unmount()
+  expect(await command($)).toBe('Pulse board hidden.')
+})
+
+test('above the prompt the whole board keeps to a dozen lines', async ($, on) => {
+  const { world } = host(on, REPO)
+  const units = ['Search', 'Filters', 'Sorting', 'Paging', 'Export', 'Share'].map((name, i) => ({
+    sym: i < 2 ? '✔' : i === 3 ? '▶' : '·',
+    ref: `#${i + 12}`,
+    name,
+    state: i < 2 ? 'merged' : i === 3 ? 'running' : 'queued',
+  }))
+  world.board = JSON.stringify({ ...BUSY, units })
+  await $.turn.complete(TURN)
+
+  // Each table is the row to look at first and the two after it, with a
+  // line for the rest, and no line is spent between the parts.
+  const short = await paneOn($, { bodyColumns: 96, placement: 'inline' })
+  expect(short.lines).toEqual([
+    '◆ lumen  Search rework',
+    'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · 2 agents out',
+    '▶ Paging  running  #15',
+    '· Export  queued   #16',
+    '· Share   queued   #17',
+    '+3 more',
+    '✖ review  results ignore the locale',
+    '▶ PR      being raised',
+    '· merge   —',
+    '+3 more',
+    'Needs you: Fix locale here or later?',
+    '[1: here]  [2: later]',
+  ])
+
+  // Beside the transcript there is room for all of it.
+  const whole = await paneOn($, { bodyColumns: 60, placement: 'dock' })
+  expect(whole.lines).toHaveLength(19)
+  expect(whole.lines.slice(3, 9)).toEqual([
+    '✔ Search   merged   #12',
+    '✔ Filters  merged   #13',
+    '· Sorting  queued   #14',
+    '▶ Paging   running  #15',
+    '· Export   queued   #16',
+    '· Share    queued   #17',
+  ])
+
+  // The row to look at first is one waiting on the person, before a failed
+  // one, before a running one; with everything done, the top of the table.
+  world.board = JSON.stringify({ ...BUSY, units: units.map((unit, i) => (i === 0 ? { ...unit, sym: '◆', state: 'needs you' } : unit)) })
+  await $.turn.complete(TURN)
+  expect((await paneOn($, { bodyColumns: 96, placement: 'inline' })).lines.slice(2, 6)).toEqual([
+    '◆ Search   needs you  #12',
+    '✔ Filters  merged     #13',
+    '· Sorting  queued     #14',
+    '+3 more',
+  ])
+  world.board = JSON.stringify({ ...BUSY, units: units.map(unit => ({ ...unit, sym: '✔', state: 'merged' })), steps: [] })
+  await $.turn.complete(TURN)
+  expect((await paneOn($, { bodyColumns: 96, placement: 'inline' })).lines.slice(2, 6)).toEqual([
+    '✔ Search   merged  #12',
+    '✔ Filters  merged  #13',
+    '✔ Sorting  merged  #14',
+    '+3 more',
+  ])
+})
+
+test('a title that only repeats the product is said once', async ($, on) => {
+  const { world } = host(on, REPO)
+  for (const title of ['lumen', ' Lumen ', '']) {
+    world.board = JSON.stringify({ ...BUSY, title, needsYou: undefined })
+    await $.turn.complete(TURN)
+    expect(await rowOn($)).toBe('◆ lumen  ✔3 ▶1 ✖1 ·1')
+    await command($)
+    expect((await paneOn($)).lines[0]).toBe('◆ lumen')
+    await command($)
+    expect((await paneOn($)).lines[0]).toBe('◆ lumen  ✔3 ▶1 ✖1 ·1')
+    await command($)
+  }
+  // A title that says more is kept.
+  world.board = JSON.stringify({ ...BUSY, title: 'lumen search', needsYou: undefined })
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).toBe('◆ lumen  lumen search  ✔3 ▶1 ✖1 ·1')
 })
 
 test('the pane keeps up with the record, and sizes its tables to where it sits', async ($, on) => {
@@ -319,9 +366,10 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
   await $.turn.complete({ ...TURN, reason: 'error' })
   await clock.settle()
 
-  // Narrow, as above the prompt of a small terminal: a name or a fact gives
-  // way before a state does, the columns stay lined up, the question wraps.
-  const narrow = await paneOn($, { bodyColumns: 24, placement: 'inline' })
+  // Narrow, as a slim dock: a name or a fact gives way before a state does,
+  // the columns stay lined up, the question wraps, and there is no room for
+  // the pane's own control.
+  const narrow = await paneOn($, { bodyColumns: 24 })
   expect(narrow.lines).toEqual([
     '◆ lumen  Search rework',
     'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · last turn error · 2 agents out',
@@ -337,11 +385,13 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
     '· merge    —',
     '',
     'Needs you: Fix locale here or later?',
-    'here / later',
+    '[1: here]  [2: later]',
   ])
+  expect(narrow.control).toBeUndefined()
 
   // Columns line up by cells: a wide name takes two to a character.
   world.board = JSON.stringify({
+    sessionId: SESSION,
     title: 'Wide',
     units: [
       { sym: '▶', ref: '#1', name: '検索機能', state: 'running' },
@@ -351,7 +401,7 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
     writtenAt: BUSY.writtenAt,
   })
   await $.turn.complete(TURN)
-  expect((await paneOn($, { bodyColumns: 24, placement: 'inline' })).lines.slice(3)).toEqual([
+  expect((await paneOn($, { bodyColumns: 24 })).lines.slice(3)).toEqual([
     '▶ 検索機能   running  #1',
     '· Filters …  queued   #2',
   ])
@@ -359,6 +409,7 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
   // An emoji is two cells wherever it sits in Unicode, and so is a plain
   // sign asked for as one; the board's own symbols stay one.
   world.board = JSON.stringify({
+    sessionId: SESSION,
     title: 'Wide',
     units: [
       { sym: '✔', ref: '#1', name: '✅ done', state: 'merged' },
@@ -377,8 +428,9 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
     '· ✔ plain  queued   #4',
   ])
 
-  // A stale board says so under the facts, and a long one is capped.
+  // A stale board says so among the facts, and a long one is capped.
   world.board = JSON.stringify({
+    sessionId: SESSION,
     title: 'Sweep',
     units: Array.from({ length: 34 }, (_, i) => ({ sym: '·', name: `file ${i + 1}`, state: 'queued' })),
     steps: [],
@@ -386,15 +438,14 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
   })
   await $.turn.complete(TURN)
   const long = await paneOn($)
-  expect(long.lines.slice(0, 5)).toEqual([
+  expect(long.lines.slice(0, 4)).toEqual([
     '◆ lumen  Sweep',
-    'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · 2 agents out',
-    'board 3h old',
+    'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · 2 agents out · board 3h old',
     '',
     '· file 1   queued',
   ])
   expect(long.lines.at(-2)).toBe('· file 30  queued')
-  expect(long.lines.at(-1)).toBe('… 4 more')
+  expect(long.lines.at(-1)).toBe('+4 more')
   expect(long.links).toEqual([['#12', PR.url]])
 
   // Minimized to a widget on the desktop app, it is the row.
@@ -405,6 +456,7 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
 test('a link is only made of an address a surface is sure to open', async ($, on) => {
   const { world } = host(on, { status: STATUS })
   world.board = JSON.stringify({
+    sessionId: SESSION,
     title: 'Links',
     units: [
       { sym: '▶', ref: '#1', url: 'https://github.com/acme/lumen/pull/1', name: 'One', state: 'running' },
@@ -510,7 +562,7 @@ test('a /clear takes the row away until the new chat has its record', async ($, 
   // The turn ends with `gh` still out, and the person clears the chat: the
   // process goes on under another id, with no start of its own.
   await $.turn.complete(TURN)
-  expect(await rowOn($)).toMatch(/^◆ lumen/)
+  expect(await rowOn($)).toMatch(/^◆ lumen {2}Search rework/)
   await $.session.end({ ...END, reason: 'clear' })
   world.sessionId = 's-0002'
   expect(await rowOn($)).toBe('')
@@ -520,27 +572,40 @@ test('a /clear takes the row away until the new chat has its record', async ($, 
   expect(await rowOn($)).toBe('')
   expect(pulse('s-0002')).toBeUndefined()
 
-  // The new chat's first turn end brings its own.
+  // The new chat's first turn brings its own row, from its start. The board
+  // in the worktree is the old chat's, question and all, so it is not
+  // carried over.
+  await $.turn.start({ text: 'hello', turnId: 't2' })
+  expect(await rowOn($, { isWorking: true })).toBe('◆ lumen  feat/search  #12 ✔2/4  working  2 agents out')
   await $.turn.complete(TURN)
   await clock.settle()
-  expect(await rowOn($)).toMatch(/^◆ lumen {2}Search rework/)
-  expect(pulse('s-0002').auto.pr.number).toBe(12)
+  expect(await rowOn($)).toBe('◆ lumen  feat/search  #12 ✔2/4  idle  2 agents out')
+  expect('board' in pulse('s-0002')).toBe(false)
+
+  // Until the new chat writes one of its own.
+  world.board = JSON.stringify({ ...BUSY, sessionId: 's-0002', title: 'Filters' })
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).toMatch(/^◆ lumen {2}Filters/)
 
   // A resume is another chat too. Should the ended chat's id still answer
-  // when `gh` comes back, its file takes the rewrite and the row does not.
+  // when `gh` comes back, its record stays as it ended and the row stays away.
   await clock.advance(61_000)
   await $.turn.complete(TURN)
   await $.session.end({ ...END, sessionId: 's-0002', reason: 'resume' })
   expect(await rowOn($)).toBe('')
   await clock.advance(5_000)
-  expect(pulse('s-0002').updatedAt).toBe('2026-01-01T12:01:11.000Z')
+  expect(pulse('s-0002')).toMatchObject({
+    updatedAt: '2026-01-01T12:01:06.000Z',
+    auto: { endedAt: '2026-01-01T12:01:06.000Z' },
+  })
   expect(await rowOn($)).toBe('')
 
   // Leaving is not another chat: the row stays to the end.
   world.sessionId = SESSION
+  world.board = JSON.stringify(BUSY)
   await $.turn.complete(TURN)
   await $.session.end({ ...END, reason: 'other' })
-  expect(await rowOn($)).toMatch(/^◆ lumen/)
+  expect(await rowOn($)).toMatch(/^◆ lumen {2}Search rework/)
 })
 
 test('a drawing that is up redraws when the record changes', async ($, on) => {

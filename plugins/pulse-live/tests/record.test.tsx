@@ -235,21 +235,142 @@ test('a board file that is not a board is left out, and a loose one is held to t
     expect(pulse().auto.branch).toBe('feat/search')
   }
 
-  world.board = JSON.stringify({
+  const loose = {
     v: 1,
+    sessionId: SESSION,
     title: 'Search rework',
     // A row with a field missing is dropped, a field nobody promised too.
     units: [{ sym: '▶', name: 'Search', state: 'running', path: '/work/lumen/a.ts' }, { sym: '·' }, 'x'],
-    needsYou: { question: 'Ship it?', answers: ['yes', 4, 'no'] },
+    needsYou: { question: 'Ship it?', answers: ['yes', 'no'] },
     notes: 'not part of the board',
-  })
+  }
+  world.board = JSON.stringify(loose)
   await $.turn.complete(TURN)
   expect(pulse().board).toEqual({
     title: 'Search rework',
     units: [{ sym: '▶', name: 'Search', state: 'running' }],
     steps: [],
     needsYou: { question: 'Ship it?', answers: ['yes', 'no'] },
+    sessionId: SESSION,
   })
+
+  // An answer may be sent as the person's prompt, so a list that is anything
+  // but strings is no list: the question stands, with nothing to pick from.
+  for (const answers of [['yes', 4, 'no'], 'yes', { 0: 'yes' }, null]) {
+    world.board = JSON.stringify({ ...loose, needsYou: { question: 'Ship it?', answers } })
+    await $.turn.complete(TURN)
+    expect(pulse().board.needsYou).toEqual({ question: 'Ship it?', answers: [] })
+  }
+})
+
+test("a record carries its own chat's board, never another's", async ($, on) => {
+  const { pulse, world } = host(on, REPO)
+
+  // The worktree's board was written by another chat, or by a pulse from
+  // before boards said who wrote them: its question is not this chat's.
+  for (const sessionId of ['s-0009', '', undefined, 7]) {
+    world.board = JSON.stringify({ ...BOARD, sessionId })
+    await $.turn.complete(TURN)
+    expect('board' in pulse()).toBe(false)
+    expect(pulse().auto.branch).toBe('feat/search')
+  }
+
+  // This chat writes its own, and the record has it.
+  world.board = JSON.stringify(BOARD)
+  await $.turn.complete(TURN)
+  expect(pulse().board).toEqual(BOARD)
+
+  // Another chat in the same worktree starts with no board.
+  world.sessionId = 's-0002'
+  await $.session.start(START)
+  expect('board' in pulse('s-0002')).toBe(false)
+  expect(pulse().board).toEqual(BOARD)
+})
+
+test('a running turn is in the record from its start to its end', async ($, on) => {
+  const { clock, pulse } = host(on, REPO)
+  await $.session.start(START)
+  expect(pulse().auto.turn).toBe('idle')
+  expect('turnStartedAt' in pulse().auto).toBe(false)
+
+  // The turn's own start passes through untouched, and the record says so.
+  await clock.advance(10_000)
+  expect(await $.turn.start({ text: 'go', turnId: 't1' })).toEqual({ turnId: 't1' })
+  expect(pulse().auto).toMatchObject({
+    turn: 'working',
+    turnStartedAt: '2026-01-01T12:00:10.000Z',
+    // When the last turn ended is not moved by a new one starting.
+    lastTurnAt: '2026-01-01T12:00:00.000Z',
+  })
+
+  // A subagent's turn is not the chat's, starting or ending.
+  await clock.advance(5_000)
+  await $.turn.start({ text: 'look', turnId: 't2', agentId: 'a1' })
+  await $.turn.complete({ ...TURN, turnId: 't2', agentId: 'a1' })
+  expect(pulse().auto).toMatchObject({ turn: 'working', turnStartedAt: '2026-01-01T12:00:10.000Z' })
+
+  // A rewrite while it runs (gh answering, another start) keeps it running.
+  await $.session.start(START)
+  expect(pulse().auto.turn).toBe('working')
+
+  await clock.advance(5_000)
+  await $.turn.complete({ ...TURN, reason: 'error' })
+  expect(pulse().auto).toMatchObject({ turn: 'error', lastTurnAt: '2026-01-01T12:00:20.000Z' })
+  expect('turnStartedAt' in pulse().auto).toBe(false)
+})
+
+test('a record left saying working is not believed at the next start', async ($, on) => {
+  const auto = { turn: 'working', turnStartedAt: '2026-01-01T09:00:00.000Z', agentsOut: 0, lastTurnAt: '2026-01-01T08:00:00.000Z' }
+  const { pulse } = host(on, { ...REPO, record: JSON.stringify({ v: 1, sessionId: SESSION, auto }) })
+
+  // The process that was running that turn is gone: this one has none running.
+  await $.session.start(START)
+  expect(pulse().auto.turn).toBe('idle')
+  expect('turnStartedAt' in pulse().auto).toBe(false)
+})
+
+test('a chat that ends says so in its record, and points at no terminal', async ($, on) => {
+  const { clock, pulse, writes } = host(on, { ...REPO, env: { CMUX_WORKSPACE_ID: 'ws-1', CMUX_SURFACE_ID: 'sf-1' } })
+  const end = { sessionId: SESSION, resume: {} as never }
+
+  await $.turn.complete(TURN)
+  await clock.settle()
+  expect(pulse().auto.terminal).toEqual({ workspace: 'ws-1', surface: 'sf-1' })
+
+  // The person leaves mid-turn: the end passes through, and the record is
+  // closed with the rest of it as it stood.
+  await clock.advance(30_000)
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  await clock.advance(30_000)
+  expect(await $.session.end({ ...end, reason: 'prompt_input_exit' })).toEqual({ sessionId: SESSION })
+  expect(pulse().auto).toEqual({
+    branch: 'feat/search',
+    dirty: 2,
+    ahead: 2,
+    pr: { number: 12, url: PR.url, state: 'open', checks: '2/4' },
+    // A turn the end cut off did not answer.
+    turn: 'aborted',
+    agentsOut: 2,
+    lastTurnAt: '2026-01-01T12:00:00.000Z',
+    endedAt: '2026-01-01T12:01:00.000Z',
+  })
+  expect(pulse().updatedAt).toBe('2026-01-01T12:01:00.000Z')
+  expect(pulse().board).toEqual(BOARD)
+
+  // Picked up again, it is a live chat with a terminal once more.
+  await $.session.start(START)
+  expect('endedAt' in pulse().auto).toBe(false)
+  expect(pulse().auto.terminal).toEqual({ workspace: 'ws-1', surface: 'sf-1' })
+
+  // This mod alone being turned off is not the chat ending: it goes on.
+  const before = pulse()
+  expect(await $.session.end({ ...end, reason: 'unload' as never })).toEqual({ sessionId: SESSION })
+  expect(pulse()).toEqual(before)
+
+  // A chat with no record (a hosted one, a disk that refused it) ends quietly.
+  writes.clear()
+  expect(await $.session.end({ ...end, reason: 'other' })).toEqual({ sessionId: SESSION })
+  expect(writes.size).toBe(0)
 })
 
 test('a hosted session writes nothing', async ($, on) => {

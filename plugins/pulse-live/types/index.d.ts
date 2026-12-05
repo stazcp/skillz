@@ -12,6 +12,8 @@ export type Board = {
   needsYou?: { question: string; answers: string[] }
   /** When the skill wrote it, so a reader can show a board that lags `auto`. */
   writtenAt?: string
+  /** The chat that wrote it. A record only ever carries its own chat's board. */
+  sessionId?: string
 }
 
 /** The branch's PR as `gh` last told it; `checks` is `passed/total`. */
@@ -23,10 +25,18 @@ export type Auto = {
   dirty?: number
   ahead?: number
   pr?: Pr
-  /** How the last turn ended; `idle` when it answered, and at session start. */
-  turn: 'idle' | 'aborted' | 'error' | 'refusal'
+  /**
+   * `working` while a turn runs; otherwise how the last one ended, `idle`
+   * when it answered and at session start.
+   */
+  turn: 'idle' | 'working' | 'aborted' | 'error' | 'refusal'
+  /** When the running turn started; only while `turn` is `working`. */
+  turnStartedAt?: string
   agentsOut: number
+  /** When the last turn ended; for a chat with no turn yet, when it started. */
   lastTurnAt: string
+  /** When the chat ended: the person left, a /clear or a resume took its place. */
+  endedAt?: string
   /**
    * Where the session runs inside the cmux terminal, so a reader can focus
    * it: cmux's own `CMUX_SURFACE_ID`, `CMUX_WORKSPACE_ID` and
@@ -49,6 +59,9 @@ export type PulseRecord = {
   board?: Board
 }
 
+/** How the pane stands: the whole board, a few lines of it, or not up. */
+export type View = 'closed' | 'full' | 'compact'
+
 /** `gh` answers by `<cwd>\n<branch>`, each with when it was asked. */
 export type PrCache = Record<string, { at: number; pr: Pr | null }>
 
@@ -58,6 +71,12 @@ declare module 'claude-code' {
       prCache: Shaped<PrCache>
       /** This chat's record as last written, which the row and the pane draw. */
       record: Shaped<PulseRecord | null>
+      /** How the pane stands, kept for the session. */
+      view: View
+      /** True while a turn of the main conversation runs. */
+      isWorking: boolean
+      /** The answer sent for the board's question, or why a press sent none. */
+      answered: Shaped<{ key: string; sent?: string; note?: string } | null>
     }
   }
 }

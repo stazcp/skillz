@@ -1,37 +1,41 @@
 # pulse-live
 
 Shows where a chat stands without asking the model: a row above the prompt
-that is always current, the whole board in a pane when you ask for it, and
-one record per chat on disk for a tool outside the conversation.
+that is always current, the board in a pane when you ask for it, with its
+question's answers to press, and one record per chat on disk for a tool
+outside the conversation.
 
 ```
 ◆ lumen  Search rework  ✔3 ▶1 ✖1  needs you: Fix locale here or later?
 ```
 
 All three are the same record, read by code when Claude Code starts a session
-and again at every turn end of the main conversation. Nothing here costs a
-token, and you never type `/pulse` to bring it up to date.
+and again at every turn start and turn end of the main conversation. Nothing
+here costs a token, and you never type `/pulse` to bring it up to date.
 
 ## The row
 
 One row above the prompt, drawn from the record as last written.
 
-With a board ([pulse](../pulse) has printed one in this worktree):
+With a board ([pulse](../pulse) has printed one in this chat):
 
 ```
-◆ lumen  Search rework  ✔3 ▶1 ✖1 ·1  12m old  needs you: Fix locale here or later?
+◆ lumen  Search rework  ✔2 ▶1 ✖1 ·1  12m old  needs you: Fix locale here or later?  /pulse-live to answer
 ```
 
-- the product and the board's title;
+- the product, and the board's title unless it only repeats the product;
 - the board's symbols counted: over the steps table when the board has one
   (the work in hand), over the queue when it does not;
 - `12m old`, only when the board lags: it was written a minute or more before
   the record's other facts were read, so it may no longer be true. The age is
   `updatedAt` less `board.writtenAt`;
 - the board's question, which is what is cut first when the row runs out of
-  room.
+  room;
+- `/pulse-live to answer`, when the question has answers to pick from and
+  the row has the room left.
 
-With no board (pulse has not printed one here, or the chat is outside git):
+With no board (pulse has not printed one in this chat, or the chat is
+outside git):
 
 ```
 ◆ lumen  feat/search  #12 ✔2/3  idle  1 agent out
@@ -47,22 +51,27 @@ With no board (pulse has not printed one here, or the chat is outside git):
 Whatever the record lacks is left out, so outside git the row is the folder
 and the turn. The row is always one row, cut to the width it has.
 
-It is this plugin's own row. Another mod's row, such as
-[orc-ledger](../orc-ledger)'s, is drawn with it: neither takes the other's
-place. A chat begun with `/clear`, or picked up with `/resume` inside a
-running session, has no row until its first turn ends, and a hosted session
-has none at all.
+While the pane is up the row is not drawn: the pane has all of it, and
+nothing is on screen twice. That holds for a pane behind another pane's tab
+too, which `/pulse-live` brings back to the front. It is this plugin's own row. Another mod's row,
+such as [orc-ledger](../orc-ledger)'s, is drawn with it: neither takes the
+other's place. A chat begun with `/clear`, or picked up with `/resume` inside
+a running session, has no row until its first turn starts, and a hosted
+session has none at all.
 
 ## The pane
 
-`/pulse-live` shows the whole board in a pane, and hides it again:
+`/pulse-live` shows the board in a pane. Again minimizes it, and a third time
+hides it. Beside the transcript, where there is room, it is the whole board:
 
 ```
-◆ lumen  Search rework
+◆ lumen  Search rework                              m: minimize
 feat/search · 2 changed · 2 ahead · #12 ✔2/3 · 1 agent out
 
 ◆ Search   needs you  #12
 · Filters  queued     #13
+· Sorting  queued     #14
+· Paging   queued     #15
 
 ✔ build   done
 ✔ tests   40 passing
@@ -71,7 +80,7 @@ feat/search · 2 changed · 2 ahead · #12 ✔2/3 · 1 agent out
 · merge   —
 
 Needs you: Fix locale here or later?
-here / later
+1: here  2: later
 ```
 
 Top to bottom: the product and title, what code read for free, then the
@@ -79,10 +88,72 @@ queue, the steps and the question as pulse printed them. References are
 links. A terminal with no links of its own spells the address out after the
 reference, which is why the reference is the last column.
 
+Above the prompt rows are scarce, so each table is cut to what matters now:
+the row to look at first (one waiting on you, else a failed one, else a
+running one) and the two after it, with a count of the rest. That keeps it
+to about a dozen lines:
+
+```
+◆ lumen  Search rework                                        m: minimize
+feat/search · 2 changed · 2 ahead · #12 ✔2/3 · 1 agent out
+◆ Search   needs you  #12
+· Filters  queued     #13
+· Sorting  queued     #14
++1 more
+✖ review  results ignore the locale
+▶ PR      being raised
+· merge   —
++2 more
+Needs you: Fix locale here or later?
+1: here  2: later
+```
+
+Minimized, it is the head with the symbols counted, the row to look at
+first, and the question:
+
+```
+◆ lumen  Search rework  ✔2 ▶1 ✖1 ·1                             m: expand
+◆ Search  needs you  #12
+Needs you: Fix locale here or later?
+1: here  2: later
+```
+
 Claude Code decides where a pane sits: beside the transcript on a fullscreen
-terminal of 110 columns or more, above the prompt otherwise, where it takes a
-third of the screen and scrolls once you give it the keyboard (ctrl+x tab).
-Its close mark hides it too. The row itself never grows.
+terminal of 110 columns or more, above the prompt otherwise, where it gets a
+third of the screen. Its close mark hides it too. How it stands (whole,
+minimized, hidden) is kept for the session.
+
+### Answering the board's question
+
+When the board's question lists its answers, each is a button under it.
+Picking one sends exactly that answer as your next prompt. The model reads
+it bare, as your words, and on a Claude Code that lets a prompt carry the
+act behind it, the turn it starts counts as yours; the transcript marks it
+as sent by this plugin either way:
+
+- **Click it**, in a terminal that reports clicks (Claude Code's fullscreen
+  layout does). A click works with the keyboard still at the prompt.
+- **Or press its digit**, once the pane has the keyboard: ctrl+x tab gives it
+  that, Esc gives it back. `m` there minimizes and expands the pane.
+- **Or type `/pulse-live answer 2`**, or `/pulse-live answer later`, which
+  needs no pane at all.
+
+What can be sent is held tight, since the model wrote the list and the
+answer goes out under your name:
+
+- only an answer the board offers now, by its number or its own words;
+  never free text;
+- an answer is not offered at all if it opens with `!`, `/` or `#` (which the
+  prompt reads as a shell command, a slash command or a note), or holds a
+  control character, a line break, or anything you could not see on its
+  button: a mark that reorders text, a zero-width or tag character, a
+  variation selector. The pane says how many were held back. A list that is
+  not all strings is no list;
+- nothing is sent while a turn is running: the pane says so, and the buttons
+  stay;
+- one answer per question. Once sent, the buttons give way to `sent: later`
+  until the board's question changes, so a second press sends nothing. If the
+  send fails, the pane says so and the buttons come back.
 
 With no board the pane says so, under what code did read. It follows the
 record as the row does, so it is current at every turn end.
@@ -110,6 +181,7 @@ record as the row does, so it is current at every turn end.
     "terminal": { "workspace": "6f1c…", "surface": "b2a9…", "socket": "/path/to/cmux.sock" }
   },
   "board": {
+    "sessionId": "0b6f…",
     "title": "Search rework",
     "units": [{ "sym": "◆", "ref": "#12", "url": "https://github.com/acme/lumen/pull/12", "name": "Search", "state": "needs you" }],
     "steps": [{ "name": "tests", "sym": "✔", "fact": "40 passing" }],
@@ -120,13 +192,17 @@ record as the row does, so it is current at every turn end.
 ```
 
 - `board` is what the [pulse](../pulse) skill last wrote to `pulse.json` in
-  this worktree's git directory, held to the shape above. It is absent until
-  pulse has printed a board in the worktree, and it belongs to the worktree,
-  not the chat: `writtenAt` says how old it is, so a reader can show a board
-  that lags `auto` as stale. Pulse writes the file with one Bash command, so
-  a session that asks before running Bash asks for that too; refused, there
-  is no board.
-- `auto` is what code reads for free at each turn end:
+  this worktree's git directory, held to the shape above, and only when this
+  chat wrote it. Pulse stamps the file with `sessionId`, the chat it was
+  written in, and a record never carries another chat's board: a second chat
+  in the same worktree starts with none, so it never shows the first one's
+  question. A board from a pulse older than 0.3.1, which has no `sessionId`,
+  is left out the same way. `writtenAt` says how old the board is, so a
+  reader can show one that lags `auto` as stale. `needsYou.answers` is a list
+  of strings, or it is read as empty. Pulse writes the file with one Bash
+  command, so a session that asks before running Bash asks for that too;
+  refused, there is no board.
+- `auto` is what code reads for free at each turn start and turn end:
   - `branch`, `dirty` (changed and untracked files) and `ahead` (commits not
     on the upstream), from one `git status`. No `branch` on a detached HEAD,
     no `ahead` without an upstream, and none of the three outside git.
@@ -135,9 +211,16 @@ record as the row does, so it is current at every turn end.
     comes. `checks` is passed over total, skipped checks left out. Absent
     when the branch has no PR, or `gh` is missing or not signed in; an ask
     that fails (no network, say) keeps the last answer.
-  - `turn`: how the last turn ended, `idle` (it answered), `aborted`, `error`
-    or `refusal`. `lastTurnAt` is when; for a chat with no turn yet, `idle`
-    and when it started.
+  - `turn`: `working` while a turn runs, from the moment it starts, with
+    `turnStartedAt` saying since when. Otherwise how the last turn ended:
+    `idle` (it answered), `aborted`, `error` or `refusal`. `lastTurnAt` is
+    when the last one ended; for a chat with no turn yet, `idle` and when it
+    started. A reader tells a running turn from an idle one by `turn` alone.
+  - `endedAt`: when the chat ended, written as the person leaves, a `/clear`
+    or a resume takes its place, or the process is told to stop. From then
+    the record has no `terminal`, and a turn the end cut off reads `aborted`.
+    A chat picked up again loses the mark at its next write. A process that
+    is killed outright never says it ended: `updatedAt` is the only sign.
   - `agentsOut`: agents still pending, running or waiting.
   - `terminal`: where the chat runs when it runs inside the cmux terminal,
     so a board can point back at its terminal and focus it. `surface`,
@@ -155,13 +238,19 @@ record as the row does, so it is current at every turn end.
   transcripts live.
 - `updatedAt` is when the record was written, which is when `auto` was read.
 
-It only watches. Every hook passes its event on unchanged, a read that fails
+It watches. Every hook passes its event on unchanged, a read that fails
 leaves its field out, and a hook that fails is skipped, so the model and the
-session behave the same with or without it. A start or a turn end waits for
-git and the write, a few milliseconds in an ordinary repository, and never
-for the network.
+session behave the same with or without it. The one thing it does is at your
+own press or command: it sends the answer you picked as your next prompt. A
+start, a turn start or a turn end waits for git and the write, some tens of
+milliseconds in an ordinary repository, and never for the network.
 
-A chat begun with `/clear` gets its record at its first turn end, not before.
+`board.sessionId`, `auto.turnStartedAt`, `auto.endedAt` and the `working`
+value of `auto.turn` were added after the first `v: 1` records. They are
+additions: a reader of the older shape still reads these.
+
+A chat begun with `/clear` gets its record as its first turn starts, not
+before.
 
 ## Reading the record
 
@@ -171,7 +260,8 @@ A chat begun with `/clear` gets its record at its first turn end, not before.
 - **`v` is the contract.** A breaking change to the shape bumps it; the types
   are in [types/index.d.ts](types/index.d.ts).
 - **Nothing removes old records.** One file stays per chat ever started;
-  `updatedAt` says which are live, and deleting any of them is safe.
+  `auto.endedAt` and `updatedAt` say which are live, and deleting any of them
+  is safe.
 - **Records stay on your machine.** They name your folders, branches and PRs.
   Nothing here sends them anywhere, and they are outside every repository.
 
@@ -184,7 +274,8 @@ A chat begun with `/clear` gets its record at its first turn end, not before.
 ```
 
 Needs Claude Code 2.1.332 or later, running on your own machine (a hosted
-session writes nothing), on macOS or Linux. `git` gives the branch facts
+session writes nothing), on macOS or Linux, and pulse 0.3.1 or later for the
+board (an older pulse does not say which chat wrote it). `git` gives the branch facts
 (2.31 or later for the board and the product name too) and `gh`, signed in,
 the PR; without either the record just has less in it. This
 plugin is a hooks module (a "mod"), an early-access part of Claude Code that

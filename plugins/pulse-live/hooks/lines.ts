@@ -5,8 +5,18 @@ import type { Auto, Pr, PulseRecord, Step, Unit } from '../types'
 /** A run of text in one style; with `href`, a link where the site draws them. */
 export type Span = { text: string; color?: Color; isDim?: true; isBold?: true; href?: string }
 
-/** One line of the pane. A line that wraps is drawn whole; any other is cut at the edge. */
-export type Line = { spans: Span[]; isWrapped?: true }
+/** One answer the board offers, as a button: its place among them, and its text on one line. */
+export type Choice = { index: number; label: string }
+
+/**
+ * One line of the pane. A line that wraps is drawn whole; any other is cut
+ * at the edge. The head line is where the pane's own control sits, and a
+ * line of choices is drawn as buttons.
+ */
+export type Line = { spans: Span[]; isWrapped?: true; isHead?: true; choices?: Choice[] }
+
+/** What became of the board's question: the answer sent for it, or why none was. */
+export type Answered = { key: string; sent?: string; note?: string }
 
 const MINUTE_MS = 60_000
 const HOUR_MS = 3_600_000
@@ -17,8 +27,15 @@ const LAG_MS = MINUTE_MS
 // The longest a product or a title is in the row, so the question after it
 // keeps some room.
 const NAMED = 40
-// The most rows of one table the pane draws, and the widest its columns go.
+// The most rows of one table the pane draws beside the transcript, where
+// there is room, and above the prompt, where there is not; and the widest
+// its columns go.
 const ROWS = 30
+const SHORT = 3
+// The longest an answer is on its button.
+const ANSWER = 30
+const HINT = '/pulse-live to answer'
+const WITHHELD = 'not safe to send as a prompt.'
 const REF = 10
 const STEP = 16
 const STATE = 16
@@ -152,14 +169,17 @@ const prOf = (pr: Pr): Span[] => {
 }
 
 /**
- * The turn. Where the site says whether one is running (the band does), it
- * is `working`, or how the last one ended. Where it does not (a pane),
- * `isWorking` is undefined and only what stays true during a turn is said:
- * how the last one ended, when it did not answer.
+ * The turn: `working` while one runs, or how the last one ended. The site's
+ * own word on whether one runs comes first (the band has one); where it has
+ * none (a pane, `isWorking` undefined) the record's does, and an idle chat
+ * is not remarked on.
  */
 const turnOf = (turn: Auto['turn'], isWorking: boolean | undefined): Span | undefined => {
-  if (isWorking === true) return { text: 'working', color: 'claude' }
-  if (turn === 'idle') return isWorking === undefined ? undefined : { text: turn, isDim: true }
+  const isRunning = isWorking ?? turn === 'working'
+  if (isRunning) return { text: 'working', color: 'claude' }
+  if (turn === 'idle' || turn === 'working') {
+    return isWorking === undefined ? undefined : { text: 'idle', isDim: true }
+  }
 
   return {
     text: isWorking === undefined ? `last turn ${turn}` : turn,
@@ -208,24 +228,67 @@ const headOf = (held: PulseRecord): Span => ({
   isBold: true,
 })
 
+/** The board's title, unless it only says the product over again. */
+const titleOf = (held: PulseRecord) => {
+  const title = flat(held.board?.title ?? '')
+
+  return title.toLowerCase() === flat(held.product).toLowerCase() ? '' : title
+}
+
+// An answer is sent as the person's own prompt, and the model wrote the
+// list. So none is offered that could be more than the words on its button:
+// one opening with `!` (a shell command), `/` (a slash command) or `#`, or
+// holding anything a person cannot see or that moves what they do see: a
+// control character, a line or paragraph separator, a format character (the
+// marks that reorder text, zero-width ones, tags), a private-use or lone
+// surrogate code point, or anything Unicode says to draw as nothing.
+const UNSAFE =
+  /^\s*[!/#]|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}]/u
+
+/** The answers the board wrote that are not blank. */
+const listed = (held: PulseRecord | null) =>
+  (held?.board?.needsYou?.answers ?? []).filter(answer => answer.trim() !== '')
+
+/** The answers that may be sent: those the board wrote, less any not safe to send as a prompt. */
+export const offered = (held: PulseRecord | null) => listed(held).filter(answer => !UNSAFE.test(answer))
+
+/** Names the board's question and its answers, so one that changed is told from one that did not. */
+export const askedOf = (held: PulseRecord | null) => {
+  const asked = held?.board?.needsYou
+
+  return asked === undefined ? undefined : JSON.stringify([asked.question, asked.answers])
+}
+
+/** An answer on one line, as its button and the messages about it show it. */
+export const labelOf = (answer: string) => cut(flat(answer), ANSWER)
+
+/** The row to look at first: one waiting on the person, else failed, else running, else not done. */
+const activeAt = (rows: readonly { sym: string }[]) => {
+  const at = ['◆', '✖', '▶']
+    .map(sym => rows.findIndex(row => row.sym === sym))
+    .find(index => index >= 0)
+
+  return at ?? Math.max(0, rows.findIndex(row => row.sym !== '✔'))
+}
+
 /**
  * The one row above the prompt. With a board: its title, its symbols
  * counted, its age when it lags, and the question it has for the person.
- * Without one: what code read for free.
+ * Without one: what code read for free. Where the question has answers to
+ * pick from and `width` has the room, it ends in how to give one.
  *   ◆ lumen  Search rework  ✔3 ▶1 ✖1  needs you: Fix locale here or later?
  *   ◆ lumen  feat/search  #12 ✔2/3  idle  1 agent out
  */
-export const rowOf = (held: PulseRecord, isWorking: boolean | undefined): Span[] => {
+export const rowOf = (held: PulseRecord, isWorking: boolean | undefined, width = 0): Span[] => {
   const { board } = held
   const gap: Span = { text: GAP }
   if (board === undefined) return joined([[headOf(held)], ...factsOf(held.auto, isWorking, false)], gap)
 
-  const title = cut(flat(board.title), NAMED)
+  const title = cut(titleOf(held), NAMED)
   const counts = joined(countsOf(board.steps.length > 0 ? board.steps : board.units), { text: ' ' })
   const age = ageOf(held)
   const question = flat(board.needsYou?.question ?? '')
-
-  return joined(
+  const row = joined(
     [
       [headOf(held)],
       ...(title === '' ? [] : [[{ text: title }]]),
@@ -237,23 +300,39 @@ export const rowOf = (held: PulseRecord, isWorking: boolean | undefined): Span[]
     ],
     gap,
   )
+  const hinted = [...row, gap, { text: HINT, isDim: true as const }]
+  const fits = hinted.reduce((cells, span) => cells + sized(span.text), 0) <= width
+
+  return question !== '' && offered(held).length > 0 && fits ? hinted : row
 }
 
-/** As many rows as the pane draws of one table, and a line for the rest. */
-const capped = <Row>(rows: readonly Row[], drawn: (shown: readonly Row[]) => Line[]): Line[] => [
-  ...drawn(rows.slice(0, ROWS)),
-  ...(rows.length > ROWS
-    ? [{ spans: [{ text: `… ${rows.length - ROWS} more`, isDim: true as const }] }]
-    : []),
-]
+/**
+ * The rows of one table the pane draws, and a line for the rest. Where room
+ * is short that is the row to look at first and the two after it.
+ */
+const capped = <Row extends { sym: string }>(
+  rows: readonly Row[],
+  isShort: boolean,
+  drawn: (shown: readonly Row[]) => Line[],
+): Line[] => {
+  const most = isShort ? SHORT : ROWS
+  const from = isShort ? Math.max(0, Math.min(activeAt(rows), rows.length - most)) : 0
+
+  return [
+    ...drawn(rows.slice(from, from + most)),
+    ...(rows.length > most
+      ? [{ spans: [{ text: `+${rows.length - most} more`, isDim: true as const }] }]
+      : []),
+  ]
+}
 
 /**
  * The queue table: symbol, name, state, and the reference, a link when it
  * has an address. The reference is last so that a terminal with no links of
  * its own, which spells the address out after it, leaves the columns alone.
  */
-const unitsOf = (units: readonly Unit[], width: number): Line[] =>
-  capped(units, shown => {
+const unitsOf = (units: readonly Unit[], width: number, isShort: boolean): Line[] =>
+  capped(units, isShort, shown => {
     const refs = widest(shown.map(unit => flat(unit.ref ?? '')), REF)
     const states = widest(shown.map(unit => flat(unit.state)), STATE)
     const taken = 2 + GAP.length + states + (refs > 0 ? GAP.length + refs : 0)
@@ -276,8 +355,8 @@ const unitsOf = (units: readonly Unit[], width: number): Line[] =>
   })
 
 /** The steps table: symbol, step, fact. */
-const stepsOf = (steps: readonly Step[], width: number): Line[] =>
-  capped(steps, shown => {
+const stepsOf = (steps: readonly Step[], width: number, isShort: boolean): Line[] =>
+  capped(steps, isShort, shown => {
     const names = widest(shown.map(step => flat(step.name)), STEP)
     const facts = Math.max(4, width - 2 - names - GAP.length)
 
@@ -291,52 +370,119 @@ const stepsOf = (steps: readonly Step[], width: number): Line[] =>
   })
 
 /**
- * The whole board for the pane, top to bottom: product and title, what code
- * read for free, then the queue, the steps and the question as pulse printed
- * them. Each table is sized to `width` cells.
+ * The board's question and what answers it: a button for each answer it
+ * offers, or the one already sent, and under them why a press sent nothing.
  */
-export const paneOf = (held: PulseRecord, width: number): Line[] => {
-  const { board, auto } = held
-  const blank: Line = { spans: [] }
-  const title = flat(board?.title ?? '')
-  const age = ageOf(held)
-  // A pane is not told whether a turn is running.
-  const facts = joined(factsOf(auto, undefined, true), { text: ' · ', isDim: true })
-  const top: Line[] = [
-    {
-      spans: [headOf(held), ...(title === '' ? [] : [{ text: `${GAP}${title}`, isBold: true as const }])],
-    },
-    ...(facts.length === 0 ? [] : [{ spans: facts, isWrapped: true as const }]),
-  ]
-  if (board === undefined) {
-    return [
-      ...top,
-      blank,
-      { spans: [{ text: NO_BOARD, isDim: true }], isWrapped: true },
-    ]
-  }
-  const asked = board.needsYou
-  const answers = (asked?.answers ?? []).map(flat).filter(answer => answer !== '')
+const askedLines = (held: PulseRecord, answered: Answered | undefined): Line[] => {
+  const asked = held.board?.needsYou
+  if (asked === undefined) return []
+  const was = answered?.key === askedOf(held) ? answered : undefined
+  const choices = offered(held).map((answer, index) => ({ index, label: labelOf(answer) }))
+  const withheld = listed(held).length - choices.length
 
   return [
-    ...top,
-    ...(age === undefined ? [] : [{ spans: [{ text: `board ${age}`, isDim: true as const }] }]),
-    ...(board.units.length === 0 ? [] : [blank, ...unitsOf(board.units, width)]),
-    ...(board.steps.length === 0 ? [] : [blank, ...stepsOf(board.steps, width)]),
-    ...(asked === undefined
+    {
+      spans: [{ text: 'Needs you: ', color: 'warning', isBold: true }, { text: flat(asked.question) }],
+      isWrapped: true,
+    },
+    ...(was?.sent !== undefined
+      ? [{ spans: [{ text: `sent: ${labelOf(was.sent)}`, color: 'success' }] }]
+      : choices.length > 0
+        ? [{ spans: [], choices }]
+        : []),
+    ...(withheld === 0
       ? []
       : [
-          blank,
           {
             spans: [
-              { text: 'Needs you: ', color: 'warning', isBold: true as const },
-              { text: flat(asked.question) },
+              {
+                text: `${withheld} ${withheld === 1 ? 'answer' : 'answers'} not offered: ${WITHHELD}`,
+                isDim: true as const,
+              },
             ],
             isWrapped: true as const,
           },
-          ...(answers.length === 0
-            ? []
-            : [{ spans: [{ text: answers.join(' / '), isDim: true as const }], isWrapped: true as const }]),
         ]),
+    ...(was?.note === undefined
+      ? []
+      : [{ spans: [{ text: was.note, color: 'warning' }], isWrapped: true as const }]),
+  ]
+}
+
+/** How the pane is to draw the board. */
+export type Pane = {
+  /** The cells its tables are sized to. */
+  width: number
+  /** True for the few lines of a minimized pane. */
+  isCompact: boolean
+  /** True where rows are scarce, above the prompt: tables are cut to what matters now. */
+  isShort: boolean
+  /** What became of the board's question, when a press or a command has tried to answer it. */
+  answered?: Answered
+}
+
+/**
+ * The board for the pane. Whole, top to bottom: product and title, what
+ * code read for free, then the queue, the steps and the question as pulse
+ * printed them, the question's answers as buttons. Minimized: the head with
+ * the symbols counted, the row to look at first, and the question.
+ */
+export const paneOf = (held: PulseRecord, { width, isCompact, isShort, answered }: Pane): Line[] => {
+  const { board, auto } = held
+  const blank: Line = { spans: [] }
+  const title = titleOf(held)
+  const age = ageOf(held)
+  const head: Span[] = [
+    headOf(held),
+    ...(title === '' ? [] : [{ text: `${GAP}${title}`, isBold: true as const }]),
+  ]
+  // A pane is not told whether a turn is running.
+  const facts = joined(
+    [
+      ...factsOf(auto, undefined, true),
+      ...(age === undefined ? [] : [[{ text: `board ${age}`, isDim: true as const }]]),
+    ],
+    { text: ' · ', isDim: true },
+  )
+  const factLine: Line[] = facts.length === 0 ? [] : [{ spans: facts, isWrapped: true }]
+  if (board === undefined) {
+    return [
+      { spans: head, isHead: true },
+      ...factLine,
+      ...(isCompact
+        ? []
+        : [blank, { spans: [{ text: NO_BOARD, isDim: true as const }], isWrapped: true as const }]),
+    ]
+  }
+  const asked = askedLines(held, answered)
+  if (isCompact) {
+    const counts = joined(countsOf(board.steps.length > 0 ? board.steps : board.units), { text: ' ' })
+    const active = board.units[activeAt(board.units)]
+
+    return [
+      {
+        spans: joined(
+          [
+            head,
+            ...(counts.length === 0 ? [] : [counts]),
+            ...(age === undefined ? [] : [[{ text: age, isDim: true as const }]]),
+          ],
+          { text: GAP },
+        ),
+        isHead: true,
+      },
+      ...(active === undefined ? [] : unitsOf([active], width, true)),
+      ...asked,
+    ]
+  }
+  // Where rows are scarce the parts follow one another with no line between.
+  const gap = isShort ? [] : [blank]
+
+  return [
+    { spans: head, isHead: true },
+    ...factLine,
+    ...(board.units.length === 0 ? [] : [...gap, ...unitsOf(board.units, width, isShort)]),
+    ...(board.steps.length === 0 ? [] : [...gap, ...stepsOf(board.steps, width, isShort)]),
+    ...(asked.length === 0 ? [] : [...gap, ...asked]),
   ]
 }

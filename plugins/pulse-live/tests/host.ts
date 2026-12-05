@@ -34,6 +34,8 @@ export const BOARD = {
   steps: [{ name: 'tests', sym: '✔', fact: '40 passing' }],
   needsYou: { question: 'Fix locale here or later?', answers: ['here', 'later'] },
   writtenAt: '2026-01-01T11:58:00Z',
+  // The chat that wrote it: a record carries its own chat's board and no other's.
+  sessionId: SESSION,
 }
 export const PR = {
   number: 12,
@@ -76,6 +78,12 @@ export type World = {
   unplaced?: string
   /** True while another plugin's pane is the one shown, this mod's a tab behind it. */
   isBehind?: boolean
+  /** True while the session takes no prompt from a plugin. */
+  isDeaf?: boolean
+  /** How many more prompts the engine refuses outright before it takes one. */
+  refusals?: number
+  /** What the engine says the session is doing, where it says. */
+  doing?: 'busy' | 'waiting' | 'idle'
 }
 
 /**
@@ -94,6 +102,19 @@ export const host = (on: On, given: World = {}) => {
   const panes = new Set<string>()
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  // Every prompt a plugin submitted, as the session would take it.
+  const prompts: { text: string; origin: unknown }[] = []
+  on('prompt.submit', (_, e) => {
+    if ((world.refusals ?? 0) > 0) {
+      world.refusals = (world.refusals ?? 0) - 1
+      throw new Error('refused')
+    }
+    if (world.isDeaf === true) return { drop: 'not now' }
+    prompts.push({ text: e.text, origin: e.origin })
+
+    return { text: e.text }
+  })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', (_, e) => {
     // A pane newly opened comes to the front; one already open stays put.
@@ -125,7 +146,12 @@ export const host = (on: On, given: World = {}) => {
   on('session.id', () => ({ value: world.sessionId ?? SESSION }))
   on('session.cwd', () => ({ value: CWD }))
   on('session.info', () => ({
-    value: { transcriptPath: TRANSCRIPT, isHosted: world.isHosted ?? false },
+    value: {
+      transcriptPath: TRANSCRIPT,
+      isHosted: world.isHosted ?? false,
+      // Only a newer engine says whether the session is busy.
+      ...(world.doing === undefined ? {} : { state: { status: world.doing } }),
+    } as never,
   }))
   on('agent.list', () => ({
     value: (world.agents ?? ['running', 'waiting', 'idle', 'completed']).map(status => ({
@@ -187,6 +213,7 @@ export const host = (on: On, given: World = {}) => {
     },
     writes,
     panes,
+    prompts,
   }
 }
 

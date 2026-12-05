@@ -104,8 +104,8 @@ whenever the board you are about to print differs from the one you last wrote.
 A reprint with `no change since` writes nothing.
 
 ```sh
-f="$(git rev-parse --git-dir 2>/dev/null)/pulse.json" && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/" > "$f" <<'PULSE'
-{"v":1,"title":"Checkout rework","writtenAt":"__NOW__",
+f="$(git rev-parse --git-dir 2>/dev/null)/pulse.json" && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/${CLAUDE_CODE_SESSION_ID:-}/" > "$f" <<'PULSE'
+{"v":1,"sessionId":"__SESSION__","title":"Checkout rework","writtenAt":"__NOW__",
  "units":[{"sym":"◆","ref":"#81","url":"https://github.com/acme/shop/pull/81","name":"CSV export","state":"needs you"},
           {"sym":"·","ref":"#82","url":"https://github.com/acme/shop/pull/82","name":"PDF export","state":"queued"},
           {"sym":"·","ref":"#83","url":"https://github.com/acme/shop/pull/83","name":"Email delivery","state":"queued"}],
@@ -125,7 +125,13 @@ PULSE
   `[]` when the board has none; `needsYou`, left out when the board has no
   Needs you line. Same symbols and the same facts as the printed board: the
   file never says more than the board does.
-- **Leave `__NOW__` as it is.** The command puts the time in.
+- **Leave `__NOW__` and `__SESSION__` as they are.** The command puts in the
+  time and this chat's id, so a tool that shows the board knows which chat
+  wrote it and never shows one chat's question in another.
+- **Answers are plain words.** `needsYou.answers` holds the answers exactly as
+  the Needs you line lists them. A tool may offer each as a button and send
+  the one picked back as the user's reply, so none starts with `/`, `!` or
+  `#`, and none runs over a line.
 - **Only the git directory.** The path is the one `git rev-parse --git-dir`
   prints, so each worktree keeps its own board and nothing is ever committed.
   Outside a git repository the command fails and writes nothing; never write
