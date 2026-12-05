@@ -330,18 +330,23 @@ test('a record left saying working is not believed at the next start', async ($,
 })
 
 test('a chat that ends says so in its record, and points at no terminal', async ($, on) => {
-  const { clock, pulse, writes } = host(on, { ...REPO, env: { CMUX_WORKSPACE_ID: 'ws-1', CMUX_SURFACE_ID: 'sf-1' } })
+  const { clock, pulse, writes } = host(on, {
+    ...REPO,
+    ghMs: 5_000,
+    env: { CMUX_WORKSPACE_ID: 'ws-1', CMUX_SURFACE_ID: 'sf-1' },
+  })
   const end = { sessionId: SESSION, resume: {} as never }
 
   await $.turn.complete(TURN)
-  await clock.settle()
+  await clock.advance(5_000)
   expect(pulse().auto.terminal).toEqual({ workspace: 'ws-1', surface: 'sf-1' })
 
-  // The person leaves mid-turn: the end passes through, and the record is
-  // closed with the rest of it as it stood.
-  await clock.advance(30_000)
+  // The person leaves mid-turn, with `gh`, asked as the turn started, still
+  // out: the end passes through, and the record is closed with the rest of
+  // it as it stood.
+  await clock.advance(61_000)
   await $.turn.start({ text: 'go', turnId: 't2' })
-  await clock.advance(30_000)
+  await clock.advance(1_000)
   expect(await $.session.end({ ...end, reason: 'prompt_input_exit' })).toEqual({ sessionId: SESSION })
   expect(pulse().auto).toEqual({
     branch: 'feat/search',
@@ -352,10 +357,16 @@ test('a chat that ends says so in its record, and points at no terminal', async 
     turn: 'aborted',
     agentsOut: 2,
     lastTurnAt: '2026-01-01T12:00:00.000Z',
-    endedAt: '2026-01-01T12:01:00.000Z',
+    endedAt: '2026-01-01T12:01:07.000Z',
   })
-  expect(pulse().updatedAt).toBe('2026-01-01T12:01:00.000Z')
+  expect(pulse().updatedAt).toBe('2026-01-01T12:01:07.000Z')
   expect(pulse().board).toEqual(BOARD)
+
+  // Nothing still on its way opens the record again: `gh` answers after the
+  // chat has gone, and the record stays as it ended.
+  const closed = pulse()
+  await clock.advance(120_000)
+  expect(pulse()).toEqual(closed)
 
   // Picked up again, it is a live chat with a terminal once more.
   await $.session.start(START)

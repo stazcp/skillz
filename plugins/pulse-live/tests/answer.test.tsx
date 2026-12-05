@@ -42,6 +42,15 @@ test('pressing an answer sends exactly that answer as the next prompt, once', as
   // A turn end with the same question still open leaves it answered.
   await $.turn.complete(TURN)
   expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: Yes, behind a flag'])
+
+  // Nor does a refusal bring the buttons back: asked again while a turn
+  // runs, and again once it has ended, the question stays answered.
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  expect(await command($, 'answer 2')).toBe('Already sent: Yes, behind a flag.')
+  await $.turn.complete({ ...TURN, turnId: 't2' })
+  expect(await command($, 'answer 2')).toBe('Already sent: Yes, behind a flag.')
+  expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: Yes, behind a flag'])
+  expect(prompts).toHaveLength(1)
 })
 
 test('two presses at once send one answer', async ($, on) => {
@@ -210,24 +219,49 @@ test('a question with no answers to pick from has no buttons', async ($, on) => 
   expect(prompts).toEqual([])
 })
 
-test('many answers and long ones are still the board\'s own words', async ($, on) => {
-  const { prompts, world } = host(on, REPO)
-  const answers = [
-    ...Array.from({ length: 10 }, (_, i) => `option ${i + 1}`),
-    `a very long answer ${'that goes on '.repeat(5)}`,
-  ]
+test('answers past nine are pressed by pointer, and a number names a place, never an answer', async ($, on) => {
+  const { clock, prompts, world } = host(on, REPO)
+  const answers = Array.from({ length: 11 }, (_, i) => `option ${i + 1}`)
   world.board = JSON.stringify({ ...ASKING, needsYou: { question: 'Which?', answers } })
   await $.turn.complete(TURN)
 
   // Nine digits to press by; past them a button is pressed by pointer or
-  // named to the command. A long answer is cut on its button, not in the prompt.
+  // named to the command.
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const buttons = await ui.findAll({ type: 'Button', text: /option|answer/ })
+  const buttons = await ui.findAll({ type: 'Button', text: /option/ })
   expect(buttons.map(button => button.props.hotkey)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', undefined, undefined])
-  expect(buttons[10]?.props.label).toBe('a very long answer that goes …')
   await ui.press({ key: 'answer-11' })
   await ui.unmount()
-  expect(prompts.map(prompt => prompt.text)).toEqual([answers[10]])
+  expect(prompts.map(prompt => prompt.text)).toEqual(['option 11'])
+
+  // Where the answers are numbers themselves, a number typed is still the
+  // place the pane gives it: `3` is the third button, not the answer "3".
+  world.board = JSON.stringify({ ...ASKING, needsYou: { question: 'How many?', answers: ['3', '5', '10'] } })
+  await $.turn.complete(TURN)
+  expect(await asked($)).toEqual(['Needs you: How many?', '[1: 3]  [2: 5]  [3: 10]'])
+  expect(await command($, 'answer 10')).toBe('Not an answer the board offers. It offers: 1: 3, 2: 5, 3: 10.')
+  expect(await command($, 'answer 3')).toBe('sending: 10')
+  await clock.settle()
+  expect(prompts.at(-1)?.text).toBe('10')
+})
+
+test('an answer too long to show whole on its button is not offered', async ($, on) => {
+  const { clock, prompts, world } = host(on, REPO)
+  // Forty cells fit; one more would be cut on the button and sent in full.
+  const fits = 'Yes, behind a flag, for the beta group x'
+  const long = `Yes, behind a flag ${'and also something nobody would read '.repeat(2)}`
+  expect([...fits]).toHaveLength(40)
+  world.board = JSON.stringify({ ...ASKING, needsYou: { question: 'Ship?', answers: [fits, `${fits}y`, long, '検索を作り直して、それから全部を公開する。はい'] } })
+  await $.turn.complete(TURN)
+  expect(await asked($)).toEqual([
+    'Needs you: Ship?',
+    `[1: ${fits}]`,
+    '3 answers not offered: too long for a button, or not safe to send as a prompt.',
+  ])
+  expect(await command($, `answer ${long}`)).toBe(`Not an answer the board offers. It offers: 1: ${fits}.`)
+  expect(await command($, 'answer 1')).toBe(`sending: ${fits}`)
+  await clock.settle()
+  expect(prompts.map(prompt => prompt.text)).toEqual([fits])
 })
 
 test('an answer the prompt would read as more than words is never offered', async ($, on) => {
@@ -268,7 +302,7 @@ test('an answer the prompt would read as more than words is never offered', asyn
   expect(await asked($)).toEqual([
     'Needs you: Run it?',
     '[1: yes]  [2: no (keep #1)]',
-    '24 answers not offered: not safe to send as a prompt.',
+    '24 answers not offered: too long for a button, or not safe to send as a prompt.',
   ])
 
   // The command offers no more than the pane does, by words or by number.
@@ -285,7 +319,10 @@ test('an answer the prompt would read as more than words is never offered', asyn
   // With every answer held back there is nothing to press or to name.
   world.board = JSON.stringify({ ...ASKING, needsYou: { question: 'Run it?', answers: ['/clear'] } })
   await $.turn.complete(TURN)
-  expect(await asked($)).toEqual(['Needs you: Run it?', '1 answer not offered: not safe to send as a prompt.'])
+  expect(await asked($)).toEqual([
+    'Needs you: Run it?',
+    '1 answer not offered: too long for a button, or not safe to send as a prompt.',
+  ])
   expect(await command($, 'answer 1')).toBe('Nothing to answer: the board has no question with answers to pick from.')
 })
 

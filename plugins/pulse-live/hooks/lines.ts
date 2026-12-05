@@ -32,10 +32,11 @@ const NAMED = 40
 // its columns go.
 const ROWS = 30
 const SHORT = 3
-// The longest an answer is on its button.
-const ANSWER = 30
+// The longest an answer may be, in cells: one that would not show whole on
+// its button is not offered.
+const ANSWER = 40
 const HINT = '/pulse-live to answer'
-const WITHHELD = 'not safe to send as a prompt.'
+const WITHHELD = 'too long for a button, or not safe to send as a prompt.'
 const REF = 10
 const STEP = 16
 const STATE = 16
@@ -249,8 +250,12 @@ const UNSAFE =
 const listed = (held: PulseRecord | null) =>
   (held?.board?.needsYou?.answers ?? []).filter(answer => answer.trim() !== '')
 
-/** The answers that may be sent: those the board wrote, less any not safe to send as a prompt. */
-export const offered = (held: PulseRecord | null) => listed(held).filter(answer => !UNSAFE.test(answer))
+/**
+ * The answers that may be sent: those the board wrote, less any that would
+ * go out as more than the words a person reads on its button.
+ */
+export const offered = (held: PulseRecord | null) =>
+  listed(held).filter(answer => !UNSAFE.test(answer) && sized(flat(answer)) <= ANSWER)
 
 /** Names the board's question and its answers, so one that changed is told from one that did not. */
 export const askedOf = (held: PulseRecord | null) => {
@@ -259,8 +264,8 @@ export const askedOf = (held: PulseRecord | null) => {
   return asked === undefined ? undefined : JSON.stringify([asked.question, asked.answers])
 }
 
-/** An answer on one line, as its button and the messages about it show it. */
-export const labelOf = (answer: string) => cut(flat(answer), ANSWER)
+/** A text on one line and short enough for a button or a message: an answer whole, a question cut. */
+export const labelOf = (text: string) => cut(flat(text), ANSWER)
 
 /** The row to look at first: one waiting on the person, else failed, else running, else not done. */
 const activeAt = (rows: readonly { sym: string }[]) => {

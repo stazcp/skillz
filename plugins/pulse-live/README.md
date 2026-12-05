@@ -141,13 +141,14 @@ as sent by this plugin either way:
 What can be sent is held tight, since the model wrote the list and the
 answer goes out under your name:
 
-- only an answer the board offers now, by its number or its own words;
-  never free text;
+- only an answer the board offers now, by its number as the pane numbers
+  them or by its own words; never free text;
 - an answer is not offered at all if it opens with `!`, `/` or `#` (which the
   prompt reads as a shell command, a slash command or a note), or holds a
   control character, a line break, or anything you could not see on its
   button: a mark that reorders text, a zero-width or tag character, a
-  variation selector. The pane says how many were held back. A list that is
+  variation selector, or the end of an answer longer than 40 cells, which a
+  button would cut. The pane says how many were held back. A list that is
   not all strings is no list;
 - nothing is sent while a turn is running: the pane says so, and the buttons
   stay;

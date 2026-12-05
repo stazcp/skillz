@@ -206,7 +206,8 @@ let last: { sessionId: string; turn: Ended; lastTurnAt: string } | undefined
 let running: { sessionId: string; since: string } | undefined
 // One write at a time, so two never cross in the file.
 let writing: Promise<unknown> = Promise.resolve()
-// The chat a /clear or a resume just ended, whose record is closed.
+// The chat that last ended in this process, whose record is closed: nothing
+// still on its way (a rewrite waiting on `gh`, say) is to open it again.
 let ended: string | undefined
 
 /**
@@ -229,8 +230,8 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
   // A hosted session's disk is not the person's, and no home is nowhere to write.
   if (home === undefined || home === '' || info.isHosted === true) return undefined
   if (only !== undefined && sessionId !== only) return undefined
-  // A chat a /clear or a resume just ended has its last record, marked ended:
-  // a rewrite still on its way (one waiting on `gh`, say) is not to undo it.
+  // A chat that has ended has its last record, marked so: a rewrite still on
+  // its way (one waiting on `gh`, say) is not to undo that.
   if (sessionId === ended) return undefined
 
   const file = `${home}/.claude/pulse/sessions/${sessionId}.json`
@@ -407,21 +408,34 @@ const send = async (
   if (key === undefined || answers.length === 0) {
     return 'Nothing to answer: the board has no question with answers to pick from.'
   }
+  // Why nothing was sent, for the pane. An answer already sent for this
+  // question stays sent: a reason never brings its buttons back.
   const say = async (note: string) => {
-    await update($, answered, () => ({ key, note }))
+    await update($, answered, was =>
+      was?.key === key && was.sent !== undefined ? { ...was, note } : { key, note },
+    )
 
     return note
   }
   if (drawn !== undefined && drawn !== key) return say('The board has changed: nothing sent.')
+  // A number is the answer's place, as the pane numbers them, even where an
+  // answer is itself a number; anything else is an answer's own words.
   const said = typeof pick === 'string' ? pick.trim().toLowerCase() : undefined
-  const byText = answers.find(one => one.trim().toLowerCase() === said)
-  const byPlace = typeof pick === 'number' ? pick : /^\d+$/.test(said ?? '') ? Number(said) - 1 : -1
-  const answer = byText ?? answers[byPlace]
+  const place = typeof pick === 'number' ? pick : /^\d+$/.test(said ?? '') ? Number(said) - 1 : undefined
+  const answer =
+    place === undefined ? answers.find(one => one.trim().toLowerCase() === said) : answers[place]
   if (answer === undefined) {
     const list = answers.map((one, i) => `${i + 1}: ${labelOf(one)}`).join(', ')
 
     return `Not an answer the board offers. It offers: ${list}.`
   }
+  const sent = async () => {
+    const was = await read($, answered)
+
+    return was?.key === key ? was.sent : undefined
+  }
+  const before = await sent()
+  if (before !== undefined) return `Already sent: ${labelOf(before)}.`
   if (await read($, isWorking)) return say('A turn is running: answer once it ends.')
 
   let isMine = false
@@ -430,10 +444,16 @@ const send = async (
 
     return isMine ? { key, sent: answer } : was
   })
-  if (!isMine) return `Already sent: ${labelOf((await read($, answered))?.sent ?? answer)}.`
+  if (!isMine) return `Already sent: ${labelOf((await sent()) ?? answer)}.`
 
   const label = labelOf(answer)
-  const failed = () => say(`Could not send "${label}". Try again.`)
+  // The one reason that takes the mark off: this send did not go.
+  const failed = async () => {
+    const note = `Could not send "${label}". Try again.`
+    await update($, answered, () => ({ key, note }))
+
+    return note
+  }
   // True once the prompt has entered, false when a hook dropped it; throws
   // when the engine refused the call.
   const submit = async (consent?: string) => {
@@ -472,6 +492,8 @@ export const register: Register = on => {
   // turn starts.
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    // Whatever chat this is, the engine has just said it is live.
+    ended = undefined
     // The command first, so a record that cannot be written costs no command.
     await $.command
       .register({
@@ -504,8 +526,8 @@ export const register: Register = on => {
   // However a chat ends (the person leaves, a /clear, a resume, the process
   // told to stop), its record says so.
   on('session.end', async ($, e, next) => {
+    if (ENDS.includes(e.reason)) ended = e.sessionId
     if (e.reason === 'clear' || e.reason === 'resume') {
-      ended = e.sessionId
       await update($, kept, () => null)
       await update($, answered, () => null)
       await update($, isWorking, () => false)
