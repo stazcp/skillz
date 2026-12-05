@@ -1,7 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Auto, Board, Pr, PrCache, PulseRecord, Step, Unit } from '../types'
+import type { Auto, Board, Pr, PrCache, PulseRecord, Step, Unit, View } from '../types'
+import { askedOf, fit, labelOf, offered, paneOf, rowOf } from './lines'
+import type { Answered, Line, Span } from './lines'
 
 // How long a `gh` answer stands, so a fast loop of turns asks once a minute.
 const GH_TTL_MS = 60_000
@@ -11,16 +13,54 @@ const CACHED = 50
 // network, and nothing waits for it.
 const GIT_MS = 3_000
 const GH_MS = 10_000
-const TURNS = new Set(['idle', 'aborted', 'error', 'refusal'])
+// How a turn can have ended; `working` is one that has not.
+type Ended = Exclude<Auto['turn'], 'working'>
+const ENDED: readonly string[] = ['idle', 'aborted', 'error', 'refusal'] satisfies Ended[]
+const isEnded = (turn: unknown): turn is Ended => typeof turn === 'string' && ENDED.includes(turn)
 // What `gh pr view` says on stderr when the branch has no PR.
 const NO_PR = /no pull requests found/i
 // Checks that did not run are not counted, so `3/3` can mean all green.
 const UNCOUNTED = new Set(['SKIPPED', 'NEUTRAL'])
 // An agent in one of these is still out; `idle` and the ended ones are not.
 const OUT = new Set(['pending', 'running', 'waiting'])
+// `/pulse-live` and the pane it shows, minimizes and hides, which holds the board.
+const COMMAND = 'pulse-live'
+const PANE = 'pulse-live'
+const TITLE = 'Pulse'
+const USAGE = 'Usage: /pulse-live, or /pulse-live answer <number or answer>'
+// `/pulse-live answer <which>`: the answer by its number or its own words.
+const ANSWERS = /^\s*answer(?:\s+(.*?))?\s*$/i
+// The fewest cells a drawing is sized to, whatever the surface says it has.
+const NARROW = 20
+// The cells the pane's own control takes at the end of its first line, and
+// the narrowest pane that has the room for one.
+const CONTROL = 13
+const ROOMY = 40
+// The most answers that get a digit to press them by.
+const DIGITS = 9
+// The ways a chat ends. `unload` is not one: this mod alone was turned off,
+// and the chat goes on.
+const ENDS: readonly string[] = ['prompt_input_exit', 'clear', 'resume', 'logout', 'other']
+const NO_RECORD =
+  'No pulse record for this chat. One is written at each turn end, though never in a hosted session.'
 
 const prCache = atom({ plugin: 'pulse-live', key: 'prCache' } as const, {} as PrCache, {
   shape: 'pr-cache-1',
+})
+// This chat's record as last written: what the row and the pane draw. None
+// until the first write, and none where nothing is written (a hosted session).
+const kept = atom({ plugin: 'pulse-live', key: 'record' } as const, null as PulseRecord | null, {
+  shape: 'record-1',
+})
+// How the pane stands: whole, minimized, or not up. The row is drawn only
+// while it is not up, so nothing is on screen twice.
+const view = atom({ plugin: 'pulse-live', key: 'view' } as const, 'closed' as View)
+// True while a turn of the main conversation runs: no answer is sent then.
+const isWorking = atom({ plugin: 'pulse-live', key: 'isWorking' } as const, false)
+// What became of the board's question: the answer sent for it, or why a
+// press sent none. It names the question, so another question starts clean.
+const answered = atom({ plugin: 'pulse-live', key: 'answered' } as const, null as Answered | null, {
+  shape: 'answered-1',
 })
 
 /** A command's stdout, or undefined when it failed, timed out or is not there. */
@@ -128,9 +168,12 @@ const boardOf = (json: string): Board | undefined => {
   try {
     const raw = JSON.parse(json) as Record<string, unknown> | null
     if (typeof raw !== 'object' || raw === null) return undefined
-    const { title, units, steps, needsYou, writtenAt } = raw
+    const { title, units, steps, needsYou, writtenAt, sessionId } = raw
     if (!isText(title) || !Array.isArray(units)) return undefined
     const asked = (needsYou ?? {}) as Record<string, unknown>
+    // The model writes its own answers, and one of them may be sent as the
+    // person's prompt: a list that is anything but strings is no list.
+    const answers = Array.isArray(asked.answers) && asked.answers.every(isText) ? asked.answers : []
 
     return {
       title,
@@ -144,13 +187,11 @@ const boardOf = (json: string): Board | undefined => {
       ),
       ...(isText(asked.question)
         ? {
-            needsYou: {
-              question: asked.question,
-              answers: (Array.isArray(asked.answers) ? asked.answers : []).filter(isText),
-            },
+            needsYou: { question: asked.question, answers },
           }
         : {}),
       ...(isText(writtenAt) ? { writtenAt } : {}),
+      ...(isText(sessionId) ? { sessionId } : {}),
     }
   } catch {
     return undefined
@@ -160,16 +201,24 @@ const boardOf = (json: string): Board | undefined => {
 const basename = (path: string) => path.replace(/\/+$/, '').split('/').at(-1) ?? path
 
 // How this chat's last turn ended and when, for a rewrite that comes after it.
-let last: (Pick<Auto, 'turn' | 'lastTurnAt'> & { sessionId: string }) | undefined
+let last: { sessionId: string; turn: Ended; lastTurnAt: string } | undefined
+// The turn this chat has running, and since when; none between turns.
+let running: { sessionId: string; since: string } | undefined
 // One write at a time, so two never cross in the file.
 let writing: Promise<unknown> = Promise.resolve()
+// The chat that last ended in this process, whose record is closed: nothing
+// still on its way (a rewrite waiting on `gh`, say) is to open it again.
+let ended: string | undefined
 
 /**
- * Writes this chat's record, and answers with the folder and branch it is on.
- * Every read that fails leaves its field out. `turn` is how a turn just
- * ended; with none (a start, a rewrite) the record keeps what it said.
+ * Writes this chat's record, and answers with the chat, folder and branch it
+ * is on. Every read that fails leaves its field out. `turn` is `working` as
+ * a turn starts, or how one just ended; with none (a start, a rewrite) the
+ * record keeps what it said. `only` names the chat a rewrite is for: by the
+ * time it runs, a /clear or a resume may have put another in its place, and
+ * then nothing is written.
  */
-const write = async ($: EngineInterface, turn?: Auto['turn']) => {
+const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => {
   const [sessionId, cwd, info, home, agents, at] = await Promise.all([
     $.session.id(),
     $.session.cwd(),
@@ -180,19 +229,29 @@ const write = async ($: EngineInterface, turn?: Auto['turn']) => {
   ])
   // A hosted session's disk is not the person's, and no home is nowhere to write.
   if (home === undefined || home === '' || info.isHosted === true) return undefined
+  if (only !== undefined && sessionId !== only) return undefined
+  // A chat that has ended has its last record, marked so: a rewrite still on
+  // its way (one waiting on `gh`, say) is not to undo that.
+  if (sessionId === ended) return undefined
 
   const file = `${home}/.claude/pulse/sessions/${sessionId}.json`
   const now = new Date(at).toISOString()
-  if (turn !== undefined) last = { sessionId, turn, lastTurnAt: now }
+  if (turn === 'working') running = { sessionId, since: now }
+  else if (turn !== undefined) {
+    last = { sessionId, turn, lastTurnAt: now }
+    running = undefined
+  }
   // Another chat in this process (a /clear, a resume) is not this one.
   if (last?.sessionId !== sessionId) last = undefined
+  if (running?.sessionId !== sessionId) running = undefined
   // A start after a reload or a resume: the record on disk knows the last turn.
   last ??= await $.fs
     .read(file)
     .then(text => {
       const { auto } = JSON.parse(text) as Partial<PulseRecord>
 
-      return auto !== undefined && TURNS.has(auto.turn) && typeof auto.lastTurnAt === 'string'
+      // A record left saying `working` is of a turn that never ended here.
+      return auto !== undefined && isEnded(auto.turn) && typeof auto.lastTurnAt === 'string'
         ? { sessionId, turn: auto.turn, lastTurnAt: auto.lastTurnAt }
         : undefined
     })
@@ -226,10 +285,13 @@ const write = async ($: EngineInterface, turn?: Auto['turn']) => {
     git?.branch === undefined
       ? undefined
       : ((await read($, prCache))[keyOf(cwd, git.branch)]?.pr ?? undefined)
-  const board =
+  // The worktree's board is this chat's only when this chat wrote it: another
+  // chat's board, and the question on it, is not carried into this record.
+  const written =
     gitDir === undefined
       ? undefined
       : await $.fs.read(`${gitDir}/pulse.json`).then(boardOf, () => undefined)
+  const board = written?.sessionId === sessionId ? written : undefined
   const [workspace, surface, socket] = await Promise.all([
     $.env.get('CMUX_WORKSPACE_ID'),
     $.env.get('CMUX_SURFACE_ID'),
@@ -248,7 +310,8 @@ const write = async ($: EngineInterface, turn?: Auto['turn']) => {
     auto: {
       ...git,
       ...(pr === undefined ? {} : { pr }),
-      turn: last.turn,
+      turn: running === undefined ? last.turn : 'working',
+      ...(running === undefined ? {} : { turnStartedAt: running.since }),
       agentsOut: agents.filter(one => OUT.has(one.status)).length,
       lastTurnAt: last.lastTurnAt,
       ...(surface === undefined
@@ -264,52 +327,400 @@ const write = async ($: EngineInterface, turn?: Auto['turn']) => {
     ...(board === undefined ? {} : { board }),
   }
 
+  // The chat may have ended while git was read: its record is then no longer
+  // this process's to draw, nor its file's to take without its end.
+  if (sessionId === ended) return undefined
+  // Kept for the row and the pane first, which draw it whether or not the
+  // disk takes the file.
+  await update($, kept, () => pulse).catch(() => undefined)
   // One plain write: this API has no rename to make it one step, so a reader
   // can meet the file part written and must keep its last good copy.
   await $.fs.write(file, `${JSON.stringify(pulse, null, 2)}\n`)
 
-  return { cwd, branch: git?.branch }
+  return { sessionId, cwd, branch: git?.branch }
 }
 
-const queued = ($: EngineInterface, turn?: Auto['turn']) => {
-  const next = writing.then(() => write($, turn))
+const queued = ($: EngineInterface, turn?: Auto['turn'], only?: string) => {
+  const next = writing.then(() => write($, turn, only))
   writing = next.catch(() => undefined)
 
   return next
 }
 
 /**
+ * Marks a chat's record ended: when, and no longer in any terminal, so a
+ * reader does not point at a surface the chat has left. The file as it
+ * stands is all this reads, since the chat may already be another's.
+ */
+const end = ($: EngineInterface, sessionId: string) => {
+  const next = writing.then(async () => {
+    const [home, at] = await Promise.all([$.env.get('HOME'), $.clock.now()])
+    if (home === undefined || home === '') return
+    const file = `${home}/.claude/pulse/sessions/${sessionId}.json`
+    const pulse = JSON.parse(await $.fs.read(file)) as PulseRecord
+    const { terminal: _, turnStartedAt: __, ...auto } = pulse.auto
+    const now = new Date(at).toISOString()
+    // A turn cut off by the end did not answer.
+    const turn = auto.turn === 'working' ? 'aborted' : auto.turn
+    const gone: PulseRecord = { ...pulse, updatedAt: now, auto: { ...auto, turn, endedAt: now } }
+    await $.fs.write(file, `${JSON.stringify(gone, null, 2)}\n`)
+  })
+  writing = next.catch(() => undefined)
+
+  return writing
+}
+
+/**
  * Writes the record from what is at hand, which is all the event waits for,
- * then lets `gh` be asked behind it: a new answer writes the record again.
+ * then lets `gh` be asked behind it: a new answer writes the record again,
+ * for the chat that asked and no other.
  */
 const record = async ($: EngineInterface, turn?: Auto['turn']) => {
   const on = await queued($, turn)
   if (on?.branch === undefined) return
-  const { cwd, branch } = on
+  const { sessionId, cwd, branch } = on
   void refresh($, cwd, branch)
-    .then(isNew => (isNew ? queued($) : undefined))
+    .then(isNew => (isNew ? queued($, undefined, sessionId) : undefined))
     .catch(() => undefined)
 }
 
-// This mod only watches: every hook passes the event on unchanged, and one
-// that fails is skipped, so the session behaves the same with or without it.
+/**
+ * Sends one of the answers the board offers as the person's next prompt, and
+ * says in one line what happened. `pick` is the answer's place among them or
+ * its own words; nothing else is ever sent. `act` is the person's act this
+ * answers, in words. `drawn` names the question a button was drawn for,
+ * which may no longer be the board's.
+ *
+ * The answer is marked sent before it goes, so a second press finds it
+ * taken; a send that fails takes the mark off again.
+ *
+ * It goes with the person's act as its consent, so the turn it starts counts
+ * as theirs. An engine from before a prompt could carry consent refuses the
+ * call; the answer then goes without, as this plugin's prompt in their words.
+ * From a command's own hook (`isHeld`) such an engine refuses any prompt,
+ * which would wait on the command: there it goes once the hook has answered.
+ */
+const send = async (
+  $: EngineInterface,
+  pick: number | string,
+  { act, drawn, isHeld = false }: { act: string; drawn?: string; isHeld?: boolean },
+) => {
+  const [held, sessionId] = await Promise.all([read($, kept), $.session.id()])
+  // Only this chat's own record has a question this chat may answer.
+  const mine = held?.sessionId === sessionId ? held : null
+  const key = askedOf(mine)
+  const answers = offered(mine)
+  if (key === undefined || answers.length === 0) {
+    return 'Nothing to answer: the board has no question with answers to pick from.'
+  }
+  // Why nothing was sent, for the pane. An answer already sent for this
+  // question stays sent: a reason never brings its buttons back.
+  const say = async (note: string) => {
+    await update($, answered, was =>
+      was?.key === key && was.sent !== undefined ? { ...was, note } : { key, note },
+    )
+
+    return note
+  }
+  if (drawn !== undefined && drawn !== key) return say('The board has changed: nothing sent.')
+  // A number is the answer's place, as the pane numbers them, even where an
+  // answer is itself a number; anything else is an answer's own words.
+  const said = typeof pick === 'string' ? pick.trim().toLowerCase() : undefined
+  const place = typeof pick === 'number' ? pick : /^\d+$/.test(said ?? '') ? Number(said) - 1 : undefined
+  const answer =
+    place === undefined ? answers.find(one => one.trim().toLowerCase() === said) : answers[place]
+  if (answer === undefined) {
+    const list = answers.map((one, i) => `${i + 1}: ${labelOf(one)}`).join(', ')
+
+    return `Not an answer the board offers. It offers: ${list}.`
+  }
+  const sent = async () => {
+    const was = await read($, answered)
+
+    return was?.key === key ? was.sent : undefined
+  }
+  const before = await sent()
+  if (before !== undefined) return `Already sent: ${labelOf(before)}.`
+  if (await read($, isWorking)) return say('A turn is running: answer once it ends.')
+
+  let isMine = false
+  await update($, answered, was => {
+    isMine = !(was?.key === key && was.sent !== undefined)
+
+    return isMine ? { key, sent: answer } : was
+  })
+  if (!isMine) return `Already sent: ${labelOf((await sent()) ?? answer)}.`
+
+  const label = labelOf(answer)
+  // The one reason that takes the mark off: this send did not go.
+  const failed = async () => {
+    const note = `Could not send "${label}". Try again.`
+    await update($, answered, () => ({ key, note }))
+
+    return note
+  }
+  // True once the prompt has entered, false when a hook dropped it; throws
+  // when the engine refused the call.
+  const submit = async (consent?: string) => {
+    const args = { text: answer, asUser: true, ...(consent === undefined ? {} : { consent }) }
+    const entered = await $.prompt.submit(args as Parameters<typeof $.prompt.submit>[0])
+
+    return entered.drop === undefined
+  }
+  const plain = async () => ((await submit().catch(() => false)) ? `sent: ${label}` : failed())
+  try {
+    return (await submit(`${act}, to answer "${labelOf(mine?.board?.needsYou?.question ?? '')}"`))
+      ? `sent: ${label}`
+      : failed()
+  } catch {
+    if (!isHeld) return plain()
+    $.clock.after(0, () => void plain())
+
+    return `sending: ${label}`
+  }
+}
+
+/** A span's style as a Text takes it, with nothing left `undefined`. */
+const styleOf = ({ color, isDim, isBold }: Span) => ({
+  ...(color === undefined ? {} : { color }),
+  ...(isDim === true ? { dimColor: true } : {}),
+  ...(isBold === true ? { weight: 'bold' as const } : {}),
+})
+
+// This mod watches: every hook passes its event on unchanged, and one that
+// fails is skipped, so the session behaves the same with or without it. The
+// one thing it does is at the person's own press or command: it sends the
+// answer they picked, from those the board offers, as their next prompt.
 export const register: Register = on => {
   // The process starting, or this mod loading: a chat opened here has its
-  // record before its first turn. One begun by /clear gets it at its first
-  // turn end.
+  // record before its first turn. One begun by /clear gets it as its first
+  // turn starts.
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    // Whatever chat this is, the engine has just said it is live.
+    ended = undefined
+    // The command first, so a record that cannot be written costs no command.
+    await $.command
+      .register({
+        name: COMMAND,
+        description: 'Show the pulse board in a pane, minimize it, hide it; or answer its question',
+        argumentHint: '[answer <number or answer>]',
+      })
+      .catch(() => undefined)
+    // A pane outlives a reload of this mod, and a turn does not wait for one:
+    // what is kept about either is put right by what the engine says now.
+    const isUp = await $.ui
+      .panes()
+      .then(panes => panes.some(pane => pane.id === PANE))
+      .catch(() => false)
+    if (!isUp) await update($, view, () => 'closed' as const).catch(() => undefined)
+    // A turn's end missed while this mod was off would leave every answer
+    // refused. An engine that says the session is not busy settles it; one
+    // that does not say leaves what is kept.
+    const { state } = (await $.session.info()) as { state?: { status?: string } }
+    if (state?.status === 'idle' || state?.status === 'waiting') {
+      await update($, isWorking, () => false).catch(() => undefined)
+    }
     await record($)
 
     return started
+  }).catch(($, e, next) => next(e))
+
+  // A /clear or a resume puts another chat in this process, with no start of
+  // its own: the row goes, and comes back with that chat's first record.
+  // However a chat ends (the person leaves, a /clear, a resume, the process
+  // told to stop), its record says so.
+  on('session.end', async ($, e, next) => {
+    if (ENDS.includes(e.reason)) ended = e.sessionId
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      await update($, kept, () => null)
+      await update($, answered, () => null)
+      await update($, isWorking, () => false)
+    }
+    if (ENDS.includes(e.reason)) await end($, e.sessionId)
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // `/pulse-live` shows the whole board in a pane, minimizes it, then hides
+  // it. The engine's own list says whether the pane is on screen, so one the
+  // person closed by its mark is shown again, not "hidden" a second time.
+  // One that is open and unseen (behind another pane's tab, or drawn by no
+  // surface yet) is closed and opened anew, which is what brings a pane to
+  // the front: opening an open one leaves it where it is.
+  // `/pulse-live answer <which>` sends one of the board's answers instead.
+  on('command.run', { command: COMMAND }, async ($, e) => {
+    const which = ANSWERS.exec(e.args)
+    if (which !== null) {
+      if (which[1] === undefined) return { text: USAGE }
+      const act = `Typed /${COMMAND} ${e.args.trim()}`
+
+      return { text: await send($, which[1], { act, isHeld: true }) }
+    }
+    if (e.args.trim() !== '') return { text: USAGE }
+
+    const up = (await $.ui.panes()).find(pane => pane.id === PANE)
+    const isSeen = up !== undefined && up.isShown && up.isPlaced
+    if (isSeen && (await read($, view)) !== 'compact') {
+      await update($, view, () => 'compact' as const)
+
+      return { text: 'Pulse board minimized. /pulse-live hides it.' }
+    }
+    if (up !== undefined) await $.ui.close({ id: PANE })
+    if (isSeen) {
+      await update($, view, () => 'closed' as const)
+
+      return { text: 'Pulse board hidden.' }
+    }
+    const opened = await $.ui.open({ id: PANE, title: TITLE })
+    await update($, view, () => (opened.isPlaced ? 'full' : 'closed'))
+
+    return {
+      text: opened.isPlaced
+        ? 'Pulse board shown. /pulse-live minimizes it.'
+        : `Pulse board opened, but nothing draws it here yet: ${opened.reason}`,
+    }
+  }).catch(() => ({ text: 'Pulse board: that could not be done.' }))
+
+  // The person's own close, by the pane's mark or its key: the row comes back.
+  on('ui.close', async ($, e, next) => {
+    if (e.id === PANE) await update($, view, () => 'closed' as const)
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // A turn of the main conversation begins: no answer is sent until it ends.
+  // The record says so too, so a reader tells a running turn from an idle one.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await update($, isWorking, () => true)
+      await record($, 'working')
+    }
+
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   // The main conversation's turn end, never a subagent's.
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId !== undefined) return done
+    await update($, isWorking, () => false)
+    // Why a press sent nothing was about the turn that just ended.
+    await update($, answered, was => {
+      if (was?.note === undefined) return was
+
+      return was.sent === undefined ? null : { key: was.key, sent: was.sent }
+    })
     await record($, e.reason === 'answer' ? 'idle' : e.reason)
 
     return done
   }).catch(($, e, next) => next(e))
+
+  // One row above the prompt, from the record as last written:
+  //   ◆ lumen  Search rework  ✔3 ▶1 ✖1  needs you: Fix locale here or later?
+  // or, with no board, what code read for free. The band asks each plugin
+  // for its own row, so another's (orc-ledger's, say) stands beside this one.
+  // While the pane is up it has all of this, and the row is not drawn.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const held = await read($, kept)
+    const isUp = (await read($, view)) !== 'closed'
+    if (e.props.hasSurvey || held === null || isUp) return next(e)
+
+    const { Box, Text } = $.ui.resolve(e)
+    const width = Math.max(NARROW, e.props.bodyColumns)
+    // How to answer is not said of a question already answered.
+    const was = await read($, answered)
+    const isOpen = !(was !== null && was.key === askedOf(held) && was.sent !== undefined)
+    const row = fit(rowOf(held, e.props.isWorking, isOpen ? width : 0), width)
+
+    return (
+      <Box>
+        <Text wrap="truncate-end">
+          {row.map(span => (
+            <Text {...styleOf(span)}>{span.text}</Text>
+          ))}
+        </Text>
+      </Box>
+    )
+  })
+
+  // The pane `/pulse-live` opens: the board, sized to where the surface
+  // seated it. Beside the transcript it is whole; above the prompt, where
+  // rows are scarce, its tables are cut to what matters now; minimized, it
+  // is a few lines. As a widget (a minimized pane on the desktop app) it is
+  // the row, which reads at a glance.
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Link, Button } = $.ui.resolve(e)
+    const held = await read($, kept)
+    const isCompact = (await read($, view)) === 'compact'
+    const was = (await read($, answered)) ?? undefined
+    const width = Math.max(NARROW, e.props.bodyColumns)
+    const lines: Line[] =
+      held === null
+        ? [{ spans: [{ text: NO_RECORD, isDim: true }], isWrapped: true }]
+        : e.props.placement === 'widget'
+          ? [{ spans: rowOf(held, undefined) }]
+          : paneOf(held, {
+              width,
+              isCompact,
+              isShort: e.props.placement === 'inline',
+              ...(was === undefined ? {} : { answered: was }),
+            })
+    // The question the buttons are drawn for: a press checks it is still the board's.
+    const drawn = askedOf(held)
+
+    // On one monospaced face everywhere, so the tables' columns line up off
+    // the terminal too. Each line is one Text, so a long one wraps as prose
+    // does and a table's is cut at the edge, links and all.
+    return (
+      <Box flexDirection="column" mono>
+        {lines.map(({ spans, isWrapped, isHead, choices }) => {
+          const hasControl = isHead === true && width >= ROOMY
+
+          return choices !== undefined ? (
+            <Box gap={2}>
+              {choices.map(({ index, label }) => (
+                <Button
+                  key={`answer-${index + 1}`}
+                  label={label}
+                  plain
+                  {...(index < DIGITS ? { hotkey: String(index + 1) } : {})}
+                  onPress={() =>
+                    send($, index, {
+                      act: `Pressed "${label}" on the pulse board`,
+                      ...(drawn === undefined ? {} : { drawn }),
+                    })
+                  }
+                />
+              ))}
+            </Box>
+          ) : (
+            <Box justifyContent="space-between">
+              <Text wrap={isWrapped === true ? 'wrap' : 'truncate-end'}>
+                {spans.length === 0 && ' '}
+                {(isWrapped === true ? spans : fit(spans, hasControl ? width - CONTROL : width)).map(
+                  span =>
+                    span.href === undefined ? (
+                      <Text {...styleOf(span)}>{span.text}</Text>
+                    ) : (
+                      <Link href={span.href} label={span.text} />
+                    ),
+                )}
+              </Text>
+              {hasControl && (
+                <Button
+                  key="size"
+                  label={isCompact ? 'expand' : 'minimize'}
+                  hotkey="m"
+                  plain
+                  dimColor
+                  onPress={() => update($, view, now => (now === 'compact' ? 'full' : 'compact'))}
+                />
+              )}
+            </Box>
+          )
+        })}
+      </Box>
+    )
+  })
 }
