@@ -95,6 +95,40 @@ The board never expands on its own. When the user says "details", "why", or
 names a row ("what failed in review?"), answer that row only, in a few short
 lines or a small list, then stop. Offer nothing further unless asked.
 
+## Keep the board in a file
+
+Other tools (a status row, a board app) show the board without asking you, so
+inside a git repository the board also lives in `pulse.json` in the
+repository's git directory. Write it in one Bash call, before you print,
+whenever the board you are about to print differs from the one you last wrote.
+A reprint with `no change since` writes nothing.
+
+```sh
+f="$(git rev-parse --git-dir 2>/dev/null)/pulse.json" && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/" > "$f" <<'PULSE'
+{"v":1,"title":"Checkout rework","writtenAt":"__NOW__",
+ "units":[{"sym":"◆","ref":"#81","url":"https://github.com/acme/shop/pull/81","name":"CSV export","state":"needs you"},
+          {"sym":"·","ref":"#82","url":"https://github.com/acme/shop/pull/82","name":"PDF export","state":"queued"}],
+ "steps":[{"name":"tests","sym":"✔","fact":"212 passing"},
+          {"name":"review","sym":"✖","fact":"dates show in the wrong timezone"}],
+ "needsYou":{"question":"Convert export dates to UTC, or to the account's timezone?","answers":["UTC","account"]}}
+PULSE
+```
+
+- **The board's own fields, nothing more.** `title`; `units`, one entry per
+  queue row, with `ref` and `url` only when the row has a number and a link;
+  `steps`, one entry per row of the steps table, `[]` when the board has
+  none; `needsYou`, left out when the board has no Needs you line. Same
+  symbols and the same facts as the printed board: the file never says more
+  than the board does.
+- **Leave `__NOW__` as it is.** The command puts the time in.
+- **Only the git directory.** The path is the one `git rev-parse --git-dir`
+  prints, so each worktree keeps its own board and nothing is ever committed.
+  Outside a git repository the command fails and writes nothing; never write
+  the file anywhere else.
+- **Silent.** Say nothing about the file, written or not. If the call is
+  refused or fails, print the board as usual and do not try again until the
+  board next changes.
+
 ## Where the state comes from
 
 Use what this session already knows first. When resuming or unsure, read it

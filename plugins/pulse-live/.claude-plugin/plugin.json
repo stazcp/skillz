@@ -1,0 +1,16 @@
+{
+  "name": "pulse-live",
+  "version": "0.1.0",
+  "description": "Keeps one pulse record per chat: at every turn end, the board the pulse skill last wrote plus what code can read for free (branch, changes, PR and its checks, agents out), in ~/.claude/pulse/sessions/<session id>.json. Watches only; changes nothing the model does.",
+  "author": {
+    "name": "Staz Christodoulakis",
+    "url": "https://staz.ai"
+  },
+  "homepage": "https://github.com/stazcp/skillz",
+  "repository": "https://github.com/stazcp/skillz",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "engines": {
+    "claude-code": ">=2.1.332"
+  }
+}

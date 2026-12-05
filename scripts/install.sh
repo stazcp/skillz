@@ -5,9 +5,10 @@
 #
 # Without a flag it installs the plain plugins (skills and agents), which work
 # on any recent Claude Code. --with-mods also installs the mods: plugins that
-# run a hooks module inside Claude Code (today, orc-ledger). Mods are optional,
-# early access, and each needs the Claude Code version its plugin.json states
-# under engines; one this Claude Code is too old for is left out, with a note.
+# run a hooks module inside Claude Code (today, orc-ledger and pulse-live). Mods
+# are optional, early access, and each needs the Claude Code version its
+# plugin.json states under engines; one this Claude Code is too old for is left
+# out, with a note.
 #
 # A mod is any plugin here with a "modules" entry in its hooks/hooks.json, so a
 # new plugin needs no change to this script. Run it again at any time: plugins
@@ -28,7 +29,7 @@ SOURCE="${SKILLZ_MARKETPLACE:-stazcp/skillz}"
 WITH_MODS=0
 DRY=0
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
