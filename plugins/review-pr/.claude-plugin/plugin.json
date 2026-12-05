@@ -1,6 +1,6 @@
 {
   "name": "review-pr",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Review someone else's PR with an agent at your side, including code in a language you don't read well: plain-language explanation, independently verified findings, a draft you approve before anything is posted.",
   "author": { "name": "Staz Christodoulakis", "url": "https://staz.ai" },
   "homepage": "https://github.com/stazcp/skillz",
