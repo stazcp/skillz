@@ -37,17 +37,54 @@ const SYMBOLS: readonly (readonly [string, Color | undefined])[] = [
 // within the length a link may hold.
 const LINKED = /^https:\/\/[\x21-\x7e]{1,2000}$/
 
-const sized = (text: string) => [...text].length
+// What a terminal draws two cells wide: East Asian wide and fullwidth forms,
+// and the emoji blocks. The board's own symbols are not among them.
+const WIDE: readonly (readonly [number, number])[] = [
+  [0x1100, 0x115f],
+  [0x2e80, 0xa4cf],
+  [0xac00, 0xd7a3],
+  [0xf900, 0xfaff],
+  [0xfe30, 0xfe4f],
+  [0xff00, 0xff60],
+  [0xffe0, 0xffe6],
+  [0x1f000, 0x1faff],
+  [0x20000, 0x3fffd],
+]
+// What takes no cell of its own: marks that join the character before them.
+const JOINED = /^[\p{Mn}\p{Me}\u200b-\u200f\ufe00-\ufe0f]$/u
+
+/** The cells one character takes on a terminal. */
+const cellsOf = (char: string) => {
+  if (JOINED.test(char)) return 0
+  const code = char.codePointAt(0) ?? 0
+
+  return WIDE.some(([from, to]) => code >= from && code <= to) ? 2 : 1
+}
+
+/** The cells a text takes: its width as drawn, not its length. */
+const sized = (text: string) => [...text].reduce((cells, char) => cells + cellsOf(char), 0)
+
+/** As much of the start of `text` as fits in `room` cells. */
+const head = (text: string, room: number) => {
+  let cells = 0
+  let kept = ''
+  for (const char of text) {
+    cells += cellsOf(char)
+    if (cells > room) break
+    kept += char
+  }
+
+  return kept
+}
 
 /** Text the model wrote, on one line: no control characters, no runs of spaces. */
 const flat = (text: string) => text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
 
 /** `text` in at most `room` cells, ending in an ellipsis when it is cut. */
 const cut = (text: string, room: number) => {
-  const chars = [...text]
-  if (chars.length <= room) return text
+  if (sized(text) <= room) return text
 
-  return room <= 0 ? '' : `${chars.slice(0, room - 1).join('')}…`
+  return room <= 0 ? '' : `${head(text, room - 1)}…`
 }
 
 const pad = (text: string, room: number) => `${text}${' '.repeat(Math.max(0, room - sized(text)))}`
@@ -69,7 +106,7 @@ export const fit = (spans: readonly Span[], width: number): Span[] => {
   let room = Math.max(0, width - 1)
   for (const span of spans) {
     if (room <= 0) break
-    const text = [...span.text].slice(0, room).join('')
+    const text = head(span.text, room)
     kept.push({ ...span, text })
     room -= sized(text)
   }

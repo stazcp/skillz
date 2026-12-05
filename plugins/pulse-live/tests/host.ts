@@ -74,6 +74,8 @@ export type World = {
   agents?: string[]
   /** Why no surface draws a pane that is opened; absent where one does. */
   unplaced?: string
+  /** True while another plugin's pane is the one shown, this mod's a tab behind it. */
+  isBehind?: boolean
 }
 
 /**
@@ -94,6 +96,8 @@ export const host = (on: On, given: World = {}) => {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', (_, e) => {
+    // A pane newly opened comes to the front; one already open stays put.
+    if (!panes.has(e.id)) world.isBehind = false
     panes.add(e.id)
 
     return {
@@ -112,7 +116,7 @@ export const host = (on: On, given: World = {}) => {
     value: [...panes].map(id => ({
       id,
       title: id,
-      isShown: true,
+      isShown: world.unplaced === undefined && world.isBehind !== true,
       isFocused: false,
       isPlaced: world.unplaced === undefined,
     })),

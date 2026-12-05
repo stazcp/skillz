@@ -233,8 +233,25 @@ test('the row stays one row: long text is cut to the band, and kept on one line'
     /^◆ lumen {2}Search rework \[31mand more and more and… {2}✔3 ▶1 ✖1 ·1 {2}needs you: Fix…$/,
   )
 
+  // Width is what a terminal draws, not a count of characters: a wide
+  // character is two cells, and a mark that joins another is none.
+  world.board = JSON.stringify({
+    ...BUSY,
+    title: '検索を作り直す',
+    needsYou: { question: 'cafe\u0301 をどうする?', answers: [] },
+  })
+  await $.turn.complete(TURN)
+  // 9 cells of product, 14 of title, 11 of counts and the gaps leave two.
+  expect(await rowOn($, { bodyColumns: 40 })).toBe('◆ lumen  検索を作り直す  ✔3 ▶1 ✖1 ·1  n…')
+  expect(await rowOn($, { bodyColumns: 64 })).toBe(
+    '◆ lumen  検索を作り直す  ✔3 ▶1 ✖1 ·1  needs you: cafe\u0301 をどうす…',
+  )
+  expect(await rowOn($, { bodyColumns: 65 })).toBe(
+    '◆ lumen  検索を作り直す  ✔3 ▶1 ✖1 ·1  needs you: cafe\u0301 をどうする?',
+  )
+
   // A band that says it has no room at all is drawn as a narrow one.
-  expect(await rowOn($, { bodyColumns: 0 })).toBe('◆ lumen  Search rew…')
+  expect(await rowOn($, { bodyColumns: 0 })).toBe('◆ lumen  検索を作り…')
 })
 
 test('/pulse-live shows the whole board in a pane, and hides it again', async ($, on) => {
@@ -281,9 +298,20 @@ test('/pulse-live shows the whole board in a pane, and hides it again', async ($
   expect([...panes]).toEqual(['pulse-live'])
   await toggle($)
 
-  // Where nothing draws a pane (a run with no screen), the answer says so.
+  // Behind another plugin's pane, a tab nobody sees, it is brought back.
+  await toggle($)
+  world.isBehind = true
+  expect((await toggle($)).text).toBe('Pulse board shown. /pulse-live hides it.')
+  expect([...panes]).toEqual(['pulse-live'])
+  expect((await toggle($)).text).toBe('Pulse board hidden.')
+
+  // Where nothing draws a pane (a run with no screen), the answer says so,
+  // each time: an undrawn pane is never "hidden".
   world.unplaced = 'no-surface'
-  expect((await toggle($)).text).toBe('Pulse board opened, but nothing draws it here yet: no-surface')
+  for (const _ of [1, 2]) {
+    expect((await toggle($)).text).toBe('Pulse board opened, but nothing draws it here yet: no-surface')
+    expect([...panes]).toEqual(['pulse-live'])
+  }
 })
 
 test('the pane keeps up with the record, and sizes its tables to where it sits', async ($, on) => {
@@ -310,6 +338,22 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
     '',
     'Needs you: Fix locale here or later?',
     'here / later',
+  ])
+
+  // Columns line up by cells: a wide name takes two to a character.
+  world.board = JSON.stringify({
+    title: 'Wide',
+    units: [
+      { sym: '▶', ref: '#1', name: '検索機能', state: 'running' },
+      { sym: '·', ref: '#2', name: 'Filters and more', state: 'queued' },
+    ],
+    steps: [],
+    writtenAt: BUSY.writtenAt,
+  })
+  await $.turn.complete(TURN)
+  expect((await paneOn($, { bodyColumns: 24, placement: 'inline' })).lines.slice(3)).toEqual([
+    '▶ 検索機能   running  #1',
+    '· Filters …  queued   #2',
   ])
 
   // A stale board says so under the facts, and a long one is capped.

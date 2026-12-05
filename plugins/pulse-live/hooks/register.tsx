@@ -353,14 +353,16 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   // `/pulse-live` shows the whole board in a pane, and hides it again. The
-  // engine's own list says whether it is up, so a pane the person closed by
-  // its mark is shown again, not "hidden" a second time.
+  // engine's own list says whether it is on screen, so a pane the person
+  // closed by its mark is shown again, not "hidden" a second time. One that
+  // is open and unseen (behind another pane's tab, or drawn by no surface
+  // yet) is closed and opened anew, which is what brings a pane to the
+  // front: opening an open one leaves it where it is.
   on('command.run', { command: COMMAND }, async $ => {
-    const isUp = (await $.ui.panes()).some(pane => pane.id === PANE)
-    if (isUp) {
+    const up = (await $.ui.panes()).find(pane => pane.id === PANE)
+    if (up !== undefined) {
       await $.ui.close({ id: PANE })
-
-      return { text: 'Pulse board hidden.' }
+      if (up.isShown && up.isPlaced) return { text: 'Pulse board hidden.' }
     }
     const opened = await $.ui.open({ id: PANE, title: TITLE })
 

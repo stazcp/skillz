@@ -49,8 +49,9 @@ and the turn. The row is always one row, cut to the width it has.
 
 It is this plugin's own row. Another mod's row, such as
 [orc-ledger](../orc-ledger)'s, is drawn with it: neither takes the other's
-place. A chat begun with `/clear` has no row until its first turn ends, as it
-has no record until then, and a hosted session has none at all.
+place. A chat begun with `/clear`, or picked up with `/resume` inside a
+running session, has no row until its first turn ends, and a hosted session
+has none at all.
 
 ## The pane
 
@@ -189,9 +190,9 @@ the PR; without either the record just has less in it. This
 plugin is a hooks module (a "mod"), an early-access part of Claude Code that
 can change between releases.
 
-To see it work, chat in a repository: the row is there from the start. Ask
-for `/pulse` and it carries the board from the next turn end on. Then
-`/pulse-live` for the pane, and for the record:
+To see it work, start Claude Code in a repository: the row is there from the
+start. Ask for `/pulse` and it carries the board from the next turn end on.
+Then `/pulse-live` for the pane, and for the record:
 
 ```sh
 cat ~/.claude/pulse/sessions/*.json
