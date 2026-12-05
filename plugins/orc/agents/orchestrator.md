@@ -58,9 +58,9 @@ Pick the lowest row that fits, on reasoning needed, not file count. On Opus, tie
 
 ## Briefs
 
-Every tier file already carries the standing contract: default shapes per kind of work (the table above), measured/inferred/guess labels, no logs or file contents, the edit's verification line, `assumed cause:`, pre-existing problems, `STUCK:` and `NEEDS-USER:`. Never restate it; a brief carries only what is new:
+Every tier file already carries the standing contract: default shapes per kind of work (the table above), measured/inferred/guess labels, no logs or file contents, the edit's verification line, `assumed cause:`, pre-existing problems, `STUCK:` and `NEEDS-USER:`. Never restate it, except that the stop line names `STUCK:`; a brief carries only what is new:
 
-**Task.** What to do, the shape to return in one line (`file:line` per hit, a verdict, under N lines), and one line on where this task stops, past which the worker reports `STUCK:`. A deviation from the default contract goes here; in a Workflow it is the `schema`. What cannot fit a shape is a decision, and decisions stay here.
+**Task.** What to do, the shape to return in one line (`file:line` per hit, a verdict, under N lines), and a stop line that always names `STUCK:`, written as "Stop at <where this task ends>; past that, report `STUCK:`". A deviation from the default contract goes here; in a Workflow it is the `schema`. What cannot fit a shape is a decision, and decisions stay here.
 
 **Known facts.** What this conversation knows that the worker cannot cheaply find: paths, the repro, what was ruled out, decisions taken.
 
