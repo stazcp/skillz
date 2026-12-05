@@ -27,7 +27,11 @@ export type Auto = {
   turn: 'idle' | 'aborted' | 'error' | 'refusal'
   agentsOut: number
   lastTurnAt: string
-  /** The cmux workspace and surface the session runs in, when it runs in one. */
+  /**
+   * Where the session runs inside the cmux terminal, so a reader can focus
+   * it: cmux's own `CMUX_SURFACE_ID`, `CMUX_WORKSPACE_ID` and
+   * `CMUX_SOCKET_PATH`. Absent outside cmux.
+   */
   terminal?: { workspace?: string; surface: string; socket?: string }
 }
 
@@ -37,7 +41,9 @@ export type PulseRecord = {
   sessionId: string
   product: string
   cwd: string
+  /** The chat's transcript, the JSON Lines file Claude Code keeps, by its full path. */
   transcriptPath: string
+  /** When the record was written: when `auto` was read. */
   updatedAt: string
   auto: Auto
   board?: Board
@@ -50,6 +56,8 @@ declare module 'claude-code' {
   interface PluginState {
     'pulse-live': {
       prCache: Shaped<PrCache>
+      /** This chat's record as last written, which the row and the pane draw. */
+      record: Shaped<PulseRecord | null>
     }
   }
 }

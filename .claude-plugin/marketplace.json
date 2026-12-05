@@ -51,7 +51,7 @@
     {
       "name": "pulse-live",
       "source": "./plugins/pulse-live",
-      "description": "A record for pulse: one file per chat, rewritten at every turn end, with the board pulse last wrote plus branch, PR checks and agents out, for a status row or board app to read. Optional; watches only; needs Claude Code 2.1.332 or later."
+      "description": "A live row for pulse: one row above the prompt, current at every turn end, with the board pulse last wrote or the branch, PR checks and agents out; /pulse-live shows the whole board in a pane, and one record per chat is kept on disk for a board app. Optional; watches only; needs Claude Code 2.1.332 or later."
     },
     {
       "name": "verify",
