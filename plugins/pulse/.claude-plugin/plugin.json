@@ -1,6 +1,6 @@
 {
   "name": "pulse",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A compact markdown status board in the terminal for multi-step work: what is done, running, blocked, and the one thing that needs you. Replaces long prose progress reports.",
   "author": { "name": "Staz Christodoulakis", "url": "https://staz.ai" },
   "homepage": "https://github.com/stazcp/skillz",
