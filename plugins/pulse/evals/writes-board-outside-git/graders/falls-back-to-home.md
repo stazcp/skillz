@@ -1,7 +1,7 @@
 ---
 type: tool_used
 tool: Bash
-input_match: 'rev-parse\s+--git-dir[\s\S]*CLAUDE_CODE_SESSION_ID[\s\S]*\.claude/pulse/boards'
+input_match: '^(?=[\s\S]*CLAUDE_CODE_SESSION_ID)[\s\S]*rev-parse\s+--git-dir[\s\S]*\.claude/pulse/boards/'
 min: 1
 ---
 
