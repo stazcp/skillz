@@ -486,12 +486,12 @@ test('the pane with no board says so, and with no record says that', async ($, o
     'No pulse record for this chat. One is written at each turn end, though never in a hosted session.',
   ])
 
-  // Outside git there is never a board, and little else to say.
+  // Outside git, with no board written, there is little else to say.
   await $.turn.complete(TURN)
   expect((await paneOn($)).lines).toEqual([
     '◆ lumen-wt',
     '',
-    'No board: pulse writes one when asked for /pulse inside a git repository.',
+    'No board: pulse writes one when asked for /pulse.',
   ])
 
   // In a repository pulse has not printed one in yet.
@@ -501,7 +501,7 @@ test('the pane with no board says so, and with no record says that', async ($, o
     '◆ lumen',
     'feat/search · 2 changed · 2 ahead',
     '',
-    'No board: pulse writes one when asked for /pulse inside a git repository.',
+    'No board: pulse writes one when asked for /pulse.',
   ])
 
   // Minimized to a widget, the row: a pane is not told whether a turn is

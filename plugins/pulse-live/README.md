@@ -34,8 +34,7 @@ With a board ([pulse](../pulse) has printed one in this chat):
 - `/pulse-live to answer`, when the question has answers to pick from and
   the row has the room left.
 
-With no board (pulse has not printed one in this chat, or the chat is
-outside git):
+With no board (pulse has not printed one in this chat):
 
 ```
 ◆ lumen  feat/search  #12 ✔2/3  idle  1 agent out
@@ -156,6 +155,22 @@ answer goes out under your name:
   until the board's question changes, so a second press sends nothing. If the
   send fails, the pane says so and the buttons come back.
 
+### Asking for a board
+
+Opened on a chat that has a record and no board of its own, the pane asks
+for one: `/pulse-live` sends `Show the pulse board.` as your next prompt,
+which brings the pulse skill, and the pane says `Asking for a board…` until
+the board is in the record, at the end of that turn. It asks once each time
+the pane is opened (minimizing is not opening), only from your own command,
+never on a timer or as it draws. While a turn runs it asks nothing and says
+to ask for `/pulse` once the turn ends; an ask the session does not take, or
+a turn that ends with no board, says so too. A hosted session, which has no
+record, is never asked for one.
+
+With pulse-live on, pulse prints one line in the chat in place of the board
+(its title, its symbols counted and its question), since the pane has the
+rest; ask it to print the board in the chat and it does.
+
 With no board the pane says so, under what code did read. It follows the
 record as the row does, so it is current at every turn end.
 
@@ -193,8 +208,10 @@ record as the row does, so it is current at every turn end.
 ```
 
 - `board` is what the [pulse](../pulse) skill last wrote to `pulse.json` in
-  this worktree's git directory, held to the shape above, and only when this
-  chat wrote it. Pulse stamps the file with `sessionId`, the chat it was
+  this worktree's git directory, or outside git to
+  `~/.claude/pulse/boards/<session id>.json`, held to the shape above, and
+  only when this chat wrote it. Outside git the file needs pulse 0.4.0 or
+  later; a git too old to give absolute paths (before 2.31) has no board. Pulse stamps the file with `sessionId`, the chat it was
   written in, and a record never carries another chat's board: a second chat
   in the same worktree starts with none, so it never shows the first one's
   question. A board from a pulse older than 0.3.1, which has no `sessionId`,
@@ -276,7 +293,8 @@ before.
 
 Needs Claude Code 2.1.332 or later, running on your own machine (a hosted
 session writes nothing), on macOS or Linux, and pulse 0.3.1 or later for the
-board (an older pulse does not say which chat wrote it). `git` gives the branch facts
+board (an older pulse does not say which chat wrote it), 0.4.0 or later for a
+board outside git and for the one line in the chat. `git` gives the branch facts
 (2.31 or later for the board and the product name too) and `gh`, signed in,
 the PR; without either the record just has less in it. This
 plugin is a hooks module (a "mod"), an early-access part of Claude Code that

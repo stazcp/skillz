@@ -12,6 +12,8 @@ asked for.
 ## The shape
 
 Print plain markdown, never inside a code fence, so the links render.
+When the board has a pane of its own (below), the chat gets one line in
+its place.
 
 **Checkout rework**
 
@@ -97,14 +99,19 @@ lines or a small list, then stop. Offer nothing further unless asked.
 
 ## Keep the board in a file
 
-Other tools (a status row, a board app) show the board without asking you, so
-inside a git repository the board also lives in `pulse.json` in the
-repository's git directory. Write it in one Bash call, before you print,
-whenever the board you are about to print differs from the one you last wrote.
-A reprint with `no change since` writes nothing.
+Other tools (a status row, a board pane) show the board without asking you,
+so the board also lives in a file: inside a git repository, `pulse.json` in
+the repository's git directory; outside one, this chat's own file under
+`~/.claude/pulse/boards/`. Write it in one Bash call, before you print,
+whenever the board you are about to print differs from the one you last
+wrote. A reprint with `no change since` writes nothing.
 
 ```sh
-f="$(git rev-parse --git-dir 2>/dev/null)/pulse.json" && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/${CLAUDE_CODE_SESSION_ID:-}/" > "$f" <<'PULSE'
+id="${CLAUDE_CODE_SESSION_ID:-}"; case "$id" in *[!A-Za-z0-9_-]*) id= ;; esac
+if g="$(git rev-parse --git-dir 2>/dev/null)"; then f="$g/pulse.json"
+elif [ -n "$id" ] && mkdir -p "$HOME/.claude/pulse/boards"; then f="$HOME/.claude/pulse/boards/$id.json"
+else f=; fi
+[ -n "$f" ] && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$f" <<'PULSE' && r="$HOME/.claude/pulse/sessions/$id.json" && [ -n "$id" ] && [ -f "$r" ] && ! grep -q '"endedAt"' "$r" && echo pane; :
 {"v":1,"sessionId":"__SESSION__","title":"Checkout rework","writtenAt":"__NOW__",
  "units":[{"sym":"◆","ref":"#81","url":"https://github.com/acme/shop/pull/81","name":"CSV export","state":"needs you"},
           {"sym":"·","ref":"#82","url":"https://github.com/acme/shop/pull/82","name":"PDF export","state":"queued"},
@@ -133,13 +140,37 @@ PULSE
   the one picked back as the user's reply, so each is a few words on one
   line, 40 characters at most (20 in a script written wide, such as Chinese
   or Japanese), and none starts with `/`, `!` or `#`.
-- **Only the git directory.** The path is the one `git rev-parse --git-dir`
-  prints, so each worktree keeps its own board and nothing is ever committed.
-  Outside a git repository the command fails and writes nothing; never write
-  the file anywhere else.
+- **Only those two places.** Inside a git repository the path is the one
+  `git rev-parse --git-dir` prints, so each worktree keeps its own board and
+  nothing is ever committed. Outside one it is
+  `~/.claude/pulse/boards/<this chat's id>.json`; with no chat id the command
+  writes nothing. Never write the file anywhere else, and never into the
+  working tree.
 - **Say nothing about it.** Not that the file was written, and not that it
   was not. If the call is refused or fails, print the board as usual and do
   not try again until the board next changes.
+
+## When the board has a pane
+
+The command prints `pane` when the file was written and this chat's pulse
+pane is on (the pulse-live mod keeps a record for the chat and the chat has
+not ended). The pane then shows the whole board, so the chat gets one line
+in its place, whether the board was asked for or printed on your own:
+
+**Checkout rework** ✔4 ✖1 ·1 — needs you: Convert export dates to UTC, or to the account's timezone? — UTC / account
+
+- The title in bold, then the symbols counted: the steps table's when the
+  board has one, else the queue's, each symbol with its count, none at 0.
+- Then the Needs you question and its answers as the board has them, or
+  nothing more when nothing is needed.
+- Nothing above it, no tables, and at most the two lines below it the board
+  allows.
+- When the command printed nothing (no pane, or the write was refused or
+  failed), print the whole board as usual. A reprint with `no change since`
+  follows what the last write printed.
+- When the user asks to see the board here ("print it here", "show the
+  board in chat", "details" with no row named), print the whole board.
+  Details of one row are answered as under Details on request.
 
 ## Where the state comes from
 

@@ -43,6 +43,14 @@ const DIGITS = 9
 const ENDS: readonly string[] = ['prompt_input_exit', 'clear', 'resume', 'logout', 'other']
 const NO_RECORD =
   'No pulse record for this chat. One is written at each turn end, though never in a hosted session.'
+// What `/pulse-live` sends, as the person's prompt, when it opens the pane on
+// a chat with no board of its own: the words that bring the pulse skill.
+const ASK = 'Show the pulse board.'
+// What the pane says of that ask, in place of saying there is no board.
+const ASKING = 'Asking for a board…'
+const BUSY = 'No board yet, and a turn is running: ask for /pulse once it ends.'
+const UNASKED = 'Could not ask for a board: ask for /pulse.'
+const MISSED = 'Asked for a board, and none came back: ask for /pulse.'
 
 const prCache = atom({ plugin: 'pulse-live', key: 'prCache' } as const, {} as PrCache, {
   shape: 'pr-cache-1',
@@ -62,6 +70,9 @@ const isWorking = atom({ plugin: 'pulse-live', key: 'isWorking' } as const, fals
 const answered = atom({ plugin: 'pulse-live', key: 'answered' } as const, null as Answered | null, {
   shape: 'answered-1',
 })
+// What became of the ask for a board `/pulse-live` made, while the chat has
+// none: a line for the pane. None once a board is in the record.
+const asking = atom({ plugin: 'pulse-live', key: 'asking' } as const, null as string | null)
 
 /** A command's stdout, or undefined when it failed, timed out or is not there. */
 const run = async (
@@ -285,12 +296,19 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
     git?.branch === undefined
       ? undefined
       : ((await read($, prCache))[keyOf(cwd, git.branch)]?.pr ?? undefined)
-  // The worktree's board is this chat's only when this chat wrote it: another
-  // chat's board, and the question on it, is not carried into this record.
+  // Inside a repository the skill keeps the board in the worktree's git
+  // directory; outside one, in a file of this chat's own under the home
+  // folder. A git too old to say where its directory is has neither.
+  const boardFile =
+    gitDir !== undefined
+      ? `${gitDir}/pulse.json`
+      : isRepo
+        ? undefined
+        : `${home}/.claude/pulse/boards/${sessionId}.json`
+  // The board is this chat's only when this chat wrote it: another chat's
+  // board, and the question on it, is not carried into this record.
   const written =
-    gitDir === undefined
-      ? undefined
-      : await $.fs.read(`${gitDir}/pulse.json`).then(boardOf, () => undefined)
+    boardFile === undefined ? undefined : await $.fs.read(boardFile).then(boardOf, () => undefined)
   const board = written?.sessionId === sessionId ? written : undefined
   const [workspace, surface, socket] = await Promise.all([
     $.env.get('CMUX_WORKSPACE_ID'),
@@ -333,6 +351,8 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
   // Kept for the row and the pane first, which draw it whether or not the
   // disk takes the file.
   await update($, kept, () => pulse).catch(() => undefined)
+  // A board has come: there is nothing left to say about asking for one.
+  if (board !== undefined) await update($, asking, () => null).catch(() => undefined)
   // One plain write: this API has no rename to make it one step, so a reader
   // can meet the file part written and must keep its last good copy.
   await $.fs.write(file, `${JSON.stringify(pulse, null, 2)}\n`)
@@ -480,6 +500,38 @@ const send = async (
   }
 }
 
+/**
+ * Asks the model for a board, as the person's own prompt, when `/pulse-live`
+ * opens the pane on a chat that has a record and no board of its own, and
+ * says whether it asked. Called only from the command, so the ask is the
+ * person's; once per opening, never while a turn runs, never on its own.
+ * Like an answer, it goes with the command as its consent, and on an engine
+ * that refuses a prompt from a command's hook, once the command has answered.
+ */
+const ask = async ($: EngineInterface) => {
+  const [held, sessionId] = await Promise.all([read($, kept), $.session.id()])
+  if (held === null || held.sessionId !== sessionId || held.board !== undefined) return false
+  if (await read($, isWorking)) {
+    await update($, asking, () => BUSY)
+
+    return false
+  }
+  await update($, asking, () => ASKING)
+  const unasked = () => update($, asking, () => UNASKED)
+  const submit = async (consent?: string) => {
+    const args = { text: ASK, asUser: true, ...(consent === undefined ? {} : { consent }) }
+    const entered = await $.prompt.submit(args as Parameters<typeof $.prompt.submit>[0])
+    if (entered.drop !== undefined) await unasked()
+  }
+  try {
+    await submit(`Typed /${COMMAND}, which opens the pulse board and asks for one when the chat has none`)
+  } catch {
+    $.clock.after(0, () => void submit().catch(unasked))
+  }
+
+  return true
+}
+
 /** A span's style as a Text takes it, with nothing left `undefined`. */
 const styleOf = ({ color, isDim, isBold }: Span) => ({
   ...(color === undefined ? {} : { color }),
@@ -536,6 +588,7 @@ export const register: Register = on => {
       await update($, kept, () => null)
       await update($, answered, () => null)
       await update($, isWorking, () => false)
+      await update($, asking, () => null)
     }
     if (ENDS.includes(e.reason)) await end($, e.sessionId)
 
@@ -574,11 +627,14 @@ export const register: Register = on => {
     }
     const opened = await $.ui.open({ id: PANE, title: TITLE })
     await update($, view, () => (opened.isPlaced ? 'full' : 'closed'))
+    if (!opened.isPlaced) return { text: `Pulse board opened, but nothing draws it here yet: ${opened.reason}` }
+    // A pane with no board in it asks for one, so `/pulse` need not follow.
+    const isAsked = await ask($).catch(() => false)
 
     return {
-      text: opened.isPlaced
-        ? 'Pulse board shown. /pulse-live minimizes it.'
-        : `Pulse board opened, but nothing draws it here yet: ${opened.reason}`,
+      text: isAsked
+        ? 'Pulse board shown, and a board asked for. /pulse-live minimizes it.'
+        : 'Pulse board shown. /pulse-live minimizes it.',
     }
   }).catch(() => ({ text: 'Pulse board: that could not be done.' }))
 
@@ -612,6 +668,10 @@ export const register: Register = on => {
       return was.sent === undefined ? null : { key: was.key, sent: was.sent }
     })
     await record($, e.reason === 'answer' ? 'idle' : e.reason)
+    // The turn a board was asked for has ended with none in the record.
+    if ((await read($, asking)) === ASKING && (await read($, kept))?.board === undefined) {
+      await update($, asking, () => MISSED)
+    }
 
     return done
   }).catch(($, e, next) => next(e))
@@ -654,6 +714,7 @@ export const register: Register = on => {
     const held = await read($, kept)
     const isCompact = (await read($, view)) === 'compact'
     const was = (await read($, answered)) ?? undefined
+    const note = (await read($, asking)) ?? undefined
     const width = Math.max(NARROW, e.props.bodyColumns)
     const lines: Line[] =
       held === null
@@ -665,6 +726,7 @@ export const register: Register = on => {
               isCompact,
               isShort: e.props.placement === 'inline',
               ...(was === undefined ? {} : { answered: was }),
+              ...(note === undefined ? {} : { asking: note }),
             })
     // The question the buttons are drawn for: a press checks it is still the board's.
     const drawn = askedOf(held)

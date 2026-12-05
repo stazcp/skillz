@@ -28,8 +28,11 @@ plugins/wrap/tests`. autopilot needs `--allow-tools Write Bash`: Bash for git
 and the offline `gh` stand-in its fixtures put in `bin/gh` (no case talks to
 GitHub), Write for its run ledger under the temp HOME; its fixtures have the
 same real-home guard. pulse needs `--allow-tools Bash` to write its board file
-into the fixture repo's git directory; where the sandbox refuses that write,
-the case grades the call and that the reply stays the board alone.
+into the fixture repo's git directory, or outside git under the temp HOME;
+where the sandbox refuses that write, the case grades the call and that the
+reply stays the board alone. The one line pulse prints when the pulse-live
+pane is on has no case: the eval runs no session-start hook to stand in for
+the mod's record, and its sandbox refuses the board write that line depends on.
 
 `scripts/eval-changed.sh` runs the suites of the plugins changed against
 `origin/main` (committed and uncommitted), with those grants, in cheap mode

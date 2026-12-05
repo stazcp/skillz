@@ -41,7 +41,7 @@ const REF = 10
 const STEP = 16
 const STATE = 16
 const GAP = '  '
-const NO_BOARD = 'No board: pulse writes one when asked for /pulse inside a git repository.'
+const NO_BOARD = 'No board: pulse writes one when asked for /pulse.'
 // The board's symbols in the order the row counts them, each in a theme
 // colour so the drawing follows the person's theme.
 const SYMBOLS: readonly (readonly [string, Color | undefined])[] = [
@@ -424,6 +424,8 @@ export type Pane = {
   isShort: boolean
   /** What became of the board's question, when a press or a command has tried to answer it. */
   answered?: Answered
+  /** What became of the ask for a board `/pulse-live` made, while there is none. */
+  asking?: string
 }
 
 /**
@@ -432,7 +434,10 @@ export type Pane = {
  * printed them, the question's answers as buttons. Minimized: the head with
  * the symbols counted, the row to look at first, and the question.
  */
-export const paneOf = (held: PulseRecord, { width, isCompact, isShort, answered }: Pane): Line[] => {
+export const paneOf = (
+  held: PulseRecord,
+  { width, isCompact, isShort, answered, asking }: Pane,
+): Line[] => {
   const { board, auto } = held
   const blank: Line = { spans: [] }
   const title = titleOf(held)
@@ -454,9 +459,13 @@ export const paneOf = (held: PulseRecord, { width, isCompact, isShort, answered 
     return [
       { spans: head, isHead: true },
       ...factLine,
-      ...(isCompact
-        ? []
-        : [blank, { spans: [{ text: NO_BOARD, isDim: true as const }], isWrapped: true as const }]),
+      // An ask for a board says how it stands, minimized too; with none,
+      // the whole pane says how to get one.
+      ...(asking !== undefined
+        ? [...(isCompact ? [] : [blank]), { spans: [{ text: asking, isDim: true as const }], isWrapped: true as const }]
+        : isCompact
+          ? []
+          : [blank, { spans: [{ text: NO_BOARD, isDim: true as const }], isWrapped: true as const }]),
     ]
   }
   const asked = askedLines(held, answered)
