@@ -20,7 +20,7 @@ except where the table says so.
 | [standup](#standup) | A Yesterday / Today / Blockers report from your real GitHub activity |
 | [coach](#coach) | A career coach with memory, kept in your brain vault (needs brain) |
 | [pulse](#pulse) | A markdown status board in the terminal for multi-step work |
-| [pulse-live](#pulse-live) | Optional mod for pulse: one record per chat on disk, kept current at every turn end, for a status row or board app to read |
+| [pulse-live](#pulse-live) | Optional mod for pulse: a row above the prompt that is current at every turn end, the whole board in a pane, and one record per chat on disk |
 | [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (standalone; uses orc's tiers and `/autopilot` if installed) |
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 | [wrap](#wrap) | Clean up worktrees and branches once their PR is done, from a dry-run table; never removes anything that could lose work |
@@ -60,8 +60,8 @@ scripts/install.sh --with-mods  # every plugin, plus the optional mods
 Mods are optional. A mod is a plugin that runs code inside Claude Code, to
 change its interface or to watch a session. There are two here:
 [orc-ledger](#orc-ledger), a status row for orc, which needs Claude Code
-2.1.329 or later, and [pulse-live](#pulse-live), a record of each chat for
-pulse, which needs 2.1.332 or later. They are early access, so the plain
+2.1.329 or later, and [pulse-live](#pulse-live), a status row for pulse,
+which needs 2.1.332 or later. They are early access, so the plain
 install leaves them out. `--with-mods` adds them to an existing
 install and leaves out, with a note, any mod your Claude Code is too old for.
 `claude plugin uninstall orc-ledger@staz` takes one off again, and `--dry-run`
@@ -286,25 +286,43 @@ and detail only when you ask for a row.
 ```
 
 Inside a git repository it also keeps the board in `pulse.json` in the git
-directory (per worktree, never committed), so other tools can show it. That
+directory (per worktree, never committed, stamped with the chat that wrote
+it), so other tools can show it. That
 write is one Bash command: a session that asks before running Bash asks for
 it too, and when it is refused pulse prints the board and skips the file.
 
 ## pulse-live
 
-An optional mod for [pulse](#pulse). When a session starts and at every turn
-end it writes one record per chat to `~/.claude/pulse/sessions/`: the board
-pulse last wrote, plus what code reads for free (branch, changed files, the
-PR and its checks, agents out). A status row or a board app reads the record
-without asking the model. It only watches, and draws nothing yet.
+An optional mod for [pulse](#pulse): where the chat stands, in one row above
+the prompt, with no `/pulse` typed.
+
+```
+◆ lumen  Search rework  ✔3 ▶1 ✖1  needs you: Fix locale here or later?
+```
+
+| | |
+|---|---|
+| `/pulse-live` | Show the board in a pane; again to minimize it, again to hide it |
+| `/pulse-live answer <n>` | Send one of the answers the board's question offers, by its number or its words |
+
+When a session starts and at every turn end, code reads the board pulse last
+wrote, plus what it can read for free (branch, changed files, the PR and its
+checks, agents out). The row shows the board's title, its symbols counted and
+its question, or with no board the branch, PR checks, turn and agents out. A
+board written well before the rest was read says how old it is. In the pane
+the question's answers are buttons: click one, or press its digit, and it is
+sent as your next prompt, only ever an answer the board offers. The same
+record is kept per chat in `~/.claude/pulse/sessions/`, for a board app to
+read. It watches, and acts only on your own press or command; with
+orc-ledger installed too, each keeps its own row.
 
 ```
 /plugin install pulse-live@staz
 ```
 
-It works without pulse, with no board in the record, and needs Claude Code
-2.1.332 or later. See [its README](plugins/pulse-live/README.md) for the
-record's shape and how to read it.
+It works without pulse, with no board to show, and needs Claude Code 2.1.332
+or later. See [its README](plugins/pulse-live/README.md) for the row, the
+pane, the record's shape and how to read it.
 
 ## executioner
 

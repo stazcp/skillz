@@ -1,155 +1,6 @@
-import type { On } from 'claude-code'
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, test } from 'claude-code/testing'
 
-// Invented names only: this repository is public.
-const HOME = '/home/tester'
-const CWD = '/work/lumen-wt'
-const GIT_DIR = '/work/lumen/.git/worktrees/lumen-wt'
-const SESSION = 's-0001'
-const FILE = `${HOME}/.claude/pulse/sessions/${SESSION}.json`
-const TRANSCRIPT = `${HOME}/.claude/projects/-work-lumen-wt/${SESSION}.jsonl`
-const NOON = Date.parse('2026-01-01T12:00:00Z')
-const START = { cwd: CWD, surface: 'terminal', isInteractive: true } as const
-const TURN = {
-  answer: 'done',
-  durationMs: 1,
-  isAborted: false,
-  turnId: 't1',
-  reason: 'answer',
-} as const
-const BOARD = {
-  title: 'Search rework',
-  units: [
-    {
-      sym: '◆',
-      ref: '#12',
-      url: 'https://github.com/acme/lumen/pull/12',
-      name: 'Search',
-      state: 'needs you',
-    },
-    { sym: '·', name: 'Filters', state: 'queued' },
-  ],
-  steps: [{ name: 'tests', sym: '✔', fact: '40 passing' }],
-  needsYou: { question: 'Fix locale here or later?', answers: ['here', 'later'] },
-  writtenAt: '2026-01-01T11:58:00Z',
-}
-const PR = {
-  number: 12,
-  url: 'https://github.com/acme/lumen/pull/12',
-  state: 'OPEN',
-  statusCheckRollup: [
-    { conclusion: 'SUCCESS' },
-    { state: 'SUCCESS' },
-    { conclusion: 'FAILURE' },
-    { conclusion: 'SKIPPED' },
-    { conclusion: '', status: 'IN_PROGRESS' },
-  ],
-}
-const STATUS = '# branch.oid abc\n# branch.head feat/search\n# branch.ab +2 -0\n1 .M N... a.ts\n? b.ts\n'
-
-type World = {
-  env?: Record<string, string>
-  /** What `<git dir>/pulse.json` holds; absent for no file. */
-  board?: string
-  /** What `git status` prints; absent for a folder outside git. */
-  status?: string
-  /** What `gh pr view` prints; absent for a branch with no PR. */
-  pr?: string
-  /** True while `gh` cannot reach GitHub. */
-  isOffline?: boolean
-  /** How long `gh` takes to answer, on the test's clock. */
-  ghMs?: number
-  /** True for a git from before 2.31, which has no `--path-format`. */
-  isOldGit?: boolean
-  isHosted?: boolean
-  /** True for a disk that refuses the record. */
-  isReadOnly?: boolean
-  /** The record an earlier run of this chat left on disk. */
-  record?: string
-  /** The chat's id, when it is not the first one: after a /clear, say. */
-  sessionId?: string
-}
-
-/**
- * Stands in for the engine and the machine: git, gh, the disk, the clock, the
- * env. The world is read at each call, so a test changes it as it goes.
- */
-const host = (on: On, given: World = {}) => {
-  // A copy, so what one test changes is not what the next one starts from.
-  const world = { ...given }
-  const writes = new Map<string, string>()
-  if (world.record !== undefined) writes.set(FILE, world.record)
-  const asked: string[][] = []
-  const clock = mock.clock(on, { now: NOON })
-  mock.env(on, { HOME, ...world.env })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  on('session.id', () => ({ value: world.sessionId ?? SESSION }))
-  on('session.cwd', () => ({ value: CWD }))
-  on('session.info', () => ({
-    value: { transcriptPath: TRANSCRIPT, isHosted: world.isHosted ?? false },
-  }))
-  on('agent.list', () => ({
-    value: [{ status: 'running' }, { status: 'waiting' }, { status: 'idle' }, { status: 'completed' }] as never,
-  }))
-  on('fs.read', (_, e) => {
-    const text = e.path === `${GIT_DIR}/pulse.json` ? world.board : writes.get(e.path)
-
-    return text === undefined ? { deny: 'ENOENT' } : { value: text }
-  })
-  on('fs.write', (_, e) => {
-    if (world.isReadOnly === true) return { deny: 'EROFS' }
-    writes.set(e.path, e.text)
-
-    return { value: undefined }
-  })
-  on('process.run', async (_, e) => {
-    asked.push([...e.argv])
-    const said = (stdout: string | undefined, stderr = '') => ({
-      value: {
-        exitCode: stdout === undefined ? 1 : 0,
-        stdout: stdout ?? '',
-        stderr,
-        isStdoutTruncated: false,
-        isStderrTruncated: false,
-      },
-    })
-    const [program, ...args] = e.argv
-    if (e.init?.cwd !== CWD) return said(undefined)
-    if (program === 'gh') {
-      // Asked about the branch by name, never whichever is checked out by now.
-      if (args.join(' ') !== 'pr view feat/search --json number,url,state,statusCheckRollup') {
-        return said(undefined, 'unknown command')
-      }
-      if (world.ghMs !== undefined) await clock.sleep(world.ghMs)
-      if (world.isOffline === true) return said(undefined, 'error connecting to api.github.com')
-
-      return said(world.pr, world.pr === undefined ? 'no pull requests found for branch "feat/search"' : '')
-    }
-    if (world.status === undefined) return said(undefined)
-    if (args.includes('rev-parse')) {
-      // An old git prints a flag it does not know back, and relative paths.
-      return said(world.isOldGit === true ? '--path-format=absolute\n.git\n.git\n' : `${GIT_DIR}\n/work/lumen/.git\n`)
-    }
-
-    return said(args.includes('status') ? world.status : undefined)
-  })
-
-  return {
-    world,
-    clock,
-    asked: (program: string) => asked.filter(argv => argv[0] === program).length,
-    /** A chat's record as last written, or undefined when nothing wrote it. */
-    pulse: (sessionId = SESSION) => {
-      const text = writes.get(FILE.replace(SESSION, sessionId))
-
-      return text === undefined ? undefined : JSON.parse(text)
-    },
-    writes,
-  }
-}
-
-const REPO = { status: STATUS, pr: JSON.stringify(PR), board: JSON.stringify(BOARD) }
+import { BOARD, CWD, FILE, PR, REPO, SESSION, START, STATUS, TRANSCRIPT, TURN, host } from './host'
 
 test('a turn end writes the board and the free facts to one file per chat', async ($, on) => {
   const { clock, pulse, writes } = host(on, {
@@ -384,21 +235,153 @@ test('a board file that is not a board is left out, and a loose one is held to t
     expect(pulse().auto.branch).toBe('feat/search')
   }
 
-  world.board = JSON.stringify({
+  const loose = {
     v: 1,
+    sessionId: SESSION,
     title: 'Search rework',
     // A row with a field missing is dropped, a field nobody promised too.
     units: [{ sym: '▶', name: 'Search', state: 'running', path: '/work/lumen/a.ts' }, { sym: '·' }, 'x'],
-    needsYou: { question: 'Ship it?', answers: ['yes', 4, 'no'] },
+    needsYou: { question: 'Ship it?', answers: ['yes', 'no'] },
     notes: 'not part of the board',
-  })
+  }
+  world.board = JSON.stringify(loose)
   await $.turn.complete(TURN)
   expect(pulse().board).toEqual({
     title: 'Search rework',
     units: [{ sym: '▶', name: 'Search', state: 'running' }],
     steps: [],
     needsYou: { question: 'Ship it?', answers: ['yes', 'no'] },
+    sessionId: SESSION,
   })
+
+  // An answer may be sent as the person's prompt, so a list that is anything
+  // but strings is no list: the question stands, with nothing to pick from.
+  for (const answers of [['yes', 4, 'no'], 'yes', { 0: 'yes' }, null]) {
+    world.board = JSON.stringify({ ...loose, needsYou: { question: 'Ship it?', answers } })
+    await $.turn.complete(TURN)
+    expect(pulse().board.needsYou).toEqual({ question: 'Ship it?', answers: [] })
+  }
+})
+
+test("a record carries its own chat's board, never another's", async ($, on) => {
+  const { pulse, world } = host(on, REPO)
+
+  // The worktree's board was written by another chat, or by a pulse from
+  // before boards said who wrote them: its question is not this chat's.
+  for (const sessionId of ['s-0009', '', undefined, 7]) {
+    world.board = JSON.stringify({ ...BOARD, sessionId })
+    await $.turn.complete(TURN)
+    expect('board' in pulse()).toBe(false)
+    expect(pulse().auto.branch).toBe('feat/search')
+  }
+
+  // This chat writes its own, and the record has it.
+  world.board = JSON.stringify(BOARD)
+  await $.turn.complete(TURN)
+  expect(pulse().board).toEqual(BOARD)
+
+  // Another chat in the same worktree starts with no board.
+  world.sessionId = 's-0002'
+  await $.session.start(START)
+  expect('board' in pulse('s-0002')).toBe(false)
+  expect(pulse().board).toEqual(BOARD)
+})
+
+test('a running turn is in the record from its start to its end', async ($, on) => {
+  const { clock, pulse } = host(on, REPO)
+  await $.session.start(START)
+  expect(pulse().auto.turn).toBe('idle')
+  expect('turnStartedAt' in pulse().auto).toBe(false)
+
+  // The turn's own start passes through untouched, and the record says so.
+  await clock.advance(10_000)
+  expect(await $.turn.start({ text: 'go', turnId: 't1' })).toEqual({ turnId: 't1' })
+  expect(pulse().auto).toMatchObject({
+    turn: 'working',
+    turnStartedAt: '2026-01-01T12:00:10.000Z',
+    // When the last turn ended is not moved by a new one starting.
+    lastTurnAt: '2026-01-01T12:00:00.000Z',
+  })
+
+  // A subagent's turn is not the chat's, starting or ending.
+  await clock.advance(5_000)
+  await $.turn.start({ text: 'look', turnId: 't2', agentId: 'a1' })
+  await $.turn.complete({ ...TURN, turnId: 't2', agentId: 'a1' })
+  expect(pulse().auto).toMatchObject({ turn: 'working', turnStartedAt: '2026-01-01T12:00:10.000Z' })
+
+  // A rewrite while it runs (gh answering, another start) keeps it running.
+  await $.session.start(START)
+  expect(pulse().auto.turn).toBe('working')
+
+  await clock.advance(5_000)
+  await $.turn.complete({ ...TURN, reason: 'error' })
+  expect(pulse().auto).toMatchObject({ turn: 'error', lastTurnAt: '2026-01-01T12:00:20.000Z' })
+  expect('turnStartedAt' in pulse().auto).toBe(false)
+})
+
+test('a record left saying working is not believed at the next start', async ($, on) => {
+  const auto = { turn: 'working', turnStartedAt: '2026-01-01T09:00:00.000Z', agentsOut: 0, lastTurnAt: '2026-01-01T08:00:00.000Z' }
+  const { pulse } = host(on, { ...REPO, record: JSON.stringify({ v: 1, sessionId: SESSION, auto }) })
+
+  // The process that was running that turn is gone: this one has none running.
+  await $.session.start(START)
+  expect(pulse().auto.turn).toBe('idle')
+  expect('turnStartedAt' in pulse().auto).toBe(false)
+})
+
+test('a chat that ends says so in its record, and points at no terminal', async ($, on) => {
+  const { clock, pulse, writes } = host(on, {
+    ...REPO,
+    ghMs: 5_000,
+    env: { CMUX_WORKSPACE_ID: 'ws-1', CMUX_SURFACE_ID: 'sf-1' },
+  })
+  const end = { sessionId: SESSION, resume: {} as never }
+
+  await $.turn.complete(TURN)
+  await clock.advance(5_000)
+  expect(pulse().auto.terminal).toEqual({ workspace: 'ws-1', surface: 'sf-1' })
+
+  // The person leaves mid-turn, with `gh`, asked as the turn started, still
+  // out: the end passes through, and the record is closed with the rest of
+  // it as it stood.
+  await clock.advance(61_000)
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  await clock.advance(1_000)
+  expect(await $.session.end({ ...end, reason: 'prompt_input_exit' })).toEqual({ sessionId: SESSION })
+  expect(pulse().auto).toEqual({
+    branch: 'feat/search',
+    dirty: 2,
+    ahead: 2,
+    pr: { number: 12, url: PR.url, state: 'open', checks: '2/4' },
+    // A turn the end cut off did not answer.
+    turn: 'aborted',
+    agentsOut: 2,
+    lastTurnAt: '2026-01-01T12:00:00.000Z',
+    endedAt: '2026-01-01T12:01:07.000Z',
+  })
+  expect(pulse().updatedAt).toBe('2026-01-01T12:01:07.000Z')
+  expect(pulse().board).toEqual(BOARD)
+
+  // Nothing still on its way opens the record again: `gh` answers after the
+  // chat has gone, and the record stays as it ended.
+  const closed = pulse()
+  await clock.advance(120_000)
+  expect(pulse()).toEqual(closed)
+
+  // Picked up again, it is a live chat with a terminal once more.
+  await $.session.start(START)
+  expect('endedAt' in pulse().auto).toBe(false)
+  expect(pulse().auto.terminal).toEqual({ workspace: 'ws-1', surface: 'sf-1' })
+
+  // This mod alone being turned off is not the chat ending: it goes on.
+  const before = pulse()
+  expect(await $.session.end({ ...end, reason: 'unload' as never })).toEqual({ sessionId: SESSION })
+  expect(pulse()).toEqual(before)
+
+  // A chat with no record (a hosted one, a disk that refused it) ends quietly.
+  writes.clear()
+  expect(await $.session.end({ ...end, reason: 'other' })).toEqual({ sessionId: SESSION })
+  expect(writes.size).toBe(0)
 })
 
 test('a hosted session writes nothing', async ($, on) => {
