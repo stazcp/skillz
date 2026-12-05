@@ -356,6 +356,27 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
     '· Filters …  queued   #2',
   ])
 
+  // An emoji is two cells wherever it sits in Unicode, and so is a plain
+  // sign asked for as one; the board's own symbols stay one.
+  world.board = JSON.stringify({
+    title: 'Wide',
+    units: [
+      { sym: '✔', ref: '#1', name: '✅ done', state: 'merged' },
+      { sym: '✖', ref: '#2', name: '⚠\ufe0f risk', state: 'failed' },
+      { sym: '▶', ref: '#3', name: '🚀 ship', state: 'running' },
+      { sym: '·', ref: '#4', name: '✔ plain', state: 'queued' },
+    ],
+    steps: [],
+    writtenAt: BUSY.writtenAt,
+  })
+  await $.turn.complete(TURN)
+  expect((await paneOn($)).lines.slice(3)).toEqual([
+    '✔ ✅ done  merged   #1',
+    '✖ ⚠\ufe0f risk  failed   #2',
+    '▶ 🚀 ship  running  #3',
+    '· ✔ plain  queued   #4',
+  ])
+
   // A stale board says so under the facts, and a long one is capped.
   world.board = JSON.stringify({
     title: 'Sweep',

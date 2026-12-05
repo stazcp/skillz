@@ -37,8 +37,9 @@ const SYMBOLS: readonly (readonly [string, Color | undefined])[] = [
 // within the length a link may hold.
 const LINKED = /^https:\/\/[\x21-\x7e]{1,2000}$/
 
-// What a terminal draws two cells wide: East Asian wide and fullwidth forms,
-// and the emoji blocks. The board's own symbols are not among them.
+// What a terminal draws two cells wide: the East Asian wide and fullwidth
+// blocks, and every character Unicode says is drawn as an emoji by default
+// (✅ and ⏳ are; the board's own ✔ ▶ ✖ ◆ · are not).
 const WIDE: readonly (readonly [number, number])[] = [
   [0x1100, 0x115f],
   [0x2e80, 0xa4cf],
@@ -47,15 +48,24 @@ const WIDE: readonly (readonly [number, number])[] = [
   [0xfe30, 0xfe4f],
   [0xff00, 0xff60],
   [0xffe0, 0xffe6],
-  [0x1f000, 0x1faff],
   [0x20000, 0x3fffd],
 ]
+const EMOJI = /^\p{Emoji_Presentation}$/u
 // What takes no cell of its own: marks that join the character before them.
-const JOINED = /^[\p{Mn}\p{Me}\u200b-\u200f\ufe00-\ufe0f]$/u
+const JOINED = /^[\p{Mn}\p{Me}\u200b-\u200f\ufe00-\ufe0e]$/u
+// The mark that asks for the character before it as an emoji, which widens
+// one that is otherwise a single cell (⚠ then this is two).
+const AS_EMOJI = '\ufe0f'
 
-/** The cells one character takes on a terminal. */
+/**
+ * The cells one character takes on a terminal, as near as a rule can say:
+ * terminals differ at the edges, and the surface cuts a line at its own edge
+ * whatever is counted here. Where it is unsure it counts more, never less.
+ */
 const cellsOf = (char: string) => {
+  if (char === AS_EMOJI) return 1
   if (JOINED.test(char)) return 0
+  if (EMOJI.test(char)) return 2
   const code = char.codePointAt(0) ?? 0
 
   return WIDE.some(([from, to]) => code >= from && code <= to) ? 2 : 1

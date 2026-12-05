@@ -64,11 +64,11 @@ feat/search · 2 changed · 2 ahead · #12 ✔2/3 · 1 agent out
 ◆ Search   needs you  #12
 · Filters  queued     #13
 
-✔ build    done
-✔ tests    40 passing
-✖ review   results ignore the locale
-▶ PR       being raised
-· merge    —
+✔ build   done
+✔ tests   40 passing
+✖ review  results ignore the locale
+▶ PR      being raised
+· merge   —
 
 Needs you: Fix locale here or later?
 here / later
