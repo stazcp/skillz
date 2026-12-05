@@ -186,6 +186,11 @@ The code is the authority: if a page here disagrees with it, fix the page.
 | A book is borrowed | \`src/services/loanService.js#createLoan\` |
 | A late fine is worked out | \`src/services/fineService.js#computeFine\` |
 | Open loans past their due date are flagged | \`src/jobs/overdue.js#markOverdue\` |
+
+## Keeping these pages true
+
+- Every path and \`path#symbol\` here is checked by \`/fieldmanual check\`.
+- Each page's frontmatter says which commit it was checked against.
 J
 cat > docs/internal/architecture.md <<J
 ---
