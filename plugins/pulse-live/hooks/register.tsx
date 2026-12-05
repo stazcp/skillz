@@ -7,8 +7,13 @@ import type { Auto, Board, Pr, PrCache, PulseRecord, Step, Unit } from '../types
 const GH_TTL_MS = 60_000
 // The most `gh` answers kept, so a session of any length stays small.
 const CACHED = 50
-// How long git or `gh` may take before the turn end stops waiting for it.
-const RUN_MS = 10_000
+// Git is local and is waited for, so it gets little time; `gh` goes to the
+// network, and nothing waits for it.
+const GIT_MS = 3_000
+const GH_MS = 10_000
+const TURNS = new Set(['idle', 'aborted', 'error', 'refusal'])
+// What `gh pr view` says on stderr when the branch has no PR.
+const NO_PR = /no pull requests found/i
 // Checks that did not run are not counted, so `3/3` can mean all green.
 const UNCOUNTED = new Set(['SKIPPED', 'NEUTRAL'])
 // An agent in one of these is still out; `idle` and the ended ones are not.
@@ -22,12 +27,9 @@ const prCache = atom({ plugin: 'pulse-live', key: 'prCache' } as const, {} as Pr
 const run = async (
   $: EngineInterface,
   argv: readonly string[],
-  cwd: string,
-  env?: Record<string, string>,
+  init: { cwd: string; timeoutMs: number; env?: Record<string, string> },
 ) => {
-  const ran = await $.process
-    .run(argv, { cwd, timeoutMs: RUN_MS, ...(env === undefined ? {} : { env }) })
-    .catch(() => undefined)
+  const ran = await $.process.run(argv, init).catch(() => undefined)
 
   return ran?.exitCode === 0 ? ran.stdout : undefined
 }
@@ -69,28 +71,45 @@ const prOf = (json: string): Pr | null => {
   }
 }
 
-/** The branch's PR, asked of `gh` at most once a minute per folder and branch. */
-const prFor = async ($: EngineInterface, cwd: string, branch: string, now: number) => {
-  const key = `${cwd}\n${branch}`
+const keyOf = (cwd: string, branch: string) => `${cwd}\n${branch}`
+
+/**
+ * Asks `gh` for the branch's PR when the answer held is over a minute old,
+ * and says whether it brought a new one. The ask is stamped before it is
+ * made, so however fast the turns come it is made once a minute, and one
+ * that fails (no network, a timeout) leaves the last answer standing.
+ */
+const refresh = async ($: EngineInterface, cwd: string, branch: string) => {
+  const key = keyOf(cwd, branch)
+  const now = await $.clock.now()
   const held = (await read($, prCache))[key]
-  if (held !== undefined && now - held.at < GH_TTL_MS) return held.pr ?? undefined
+  if (held !== undefined && now - held.at < GH_TTL_MS) return false
 
-  const json = await run(
-    $,
-    ['gh', 'pr', 'view', '--json', 'number,url,state,statusCheckRollup'],
-    cwd,
-    // Never a question or an update notice: nobody is there to read one.
-    { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
-  )
-  // No PR, no `gh` and not signed in all read the same: no PR, for a minute.
-  const pr = json === undefined ? null : prOf(json)
-  await update($, prCache, cache => {
-    const { [key]: _, ...rest } = cache
+  const keep = (pr: Pr | null) =>
+    update($, prCache, cache => {
+      const { [key]: _, ...rest } = cache
 
-    return Object.fromEntries(Object.entries({ ...rest, [key]: { at: now, pr } }).slice(-CACHED))
-  })
+      return Object.fromEntries(Object.entries({ ...rest, [key]: { at: now, pr } }).slice(-CACHED))
+    })
+  await keep(held?.pr ?? null)
+  const ran = await $.process
+    // The branch by name: by the time `gh` runs, another may be checked out.
+    .run(['gh', 'pr', 'view', branch, '--json', 'number,url,state,statusCheckRollup'], {
+      cwd,
+      timeoutMs: GH_MS,
+      // Never a question or an update notice: nobody is there to read one.
+      env: { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
+    })
+    .catch(() => undefined)
+  // Only `gh` saying the branch has none clears a PR. Anything else that is
+  // not a PR (no `gh`, not signed in, no network, an answer that does not
+  // read) is no answer, and the last one stands.
+  const isNone = ran !== undefined && ran.exitCode !== 0 && NO_PR.test(ran.stderr)
+  const pr = ran?.exitCode === 0 ? prOf(ran.stdout) : null
+  if (pr === null && !isNone) return false
+  await keep(pr)
 
-  return pr ?? undefined
+  return true
 }
 
 const rows = (value: unknown) =>
@@ -140,8 +159,17 @@ const boardOf = (json: string): Board | undefined => {
 
 const basename = (path: string) => path.replace(/\/+$/, '').split('/').at(-1) ?? path
 
-/** Writes this chat's record. Every read that fails leaves its field out. */
-const record = async ($: EngineInterface, turn: Auto['turn']) => {
+// How this chat's last turn ended and when, for a rewrite that comes after it.
+let last: (Pick<Auto, 'turn' | 'lastTurnAt'> & { sessionId: string }) | undefined
+// One write at a time, so two never cross in the file.
+let writing: Promise<unknown> = Promise.resolve()
+
+/**
+ * Writes this chat's record, and answers with the folder and branch it is on.
+ * Every read that fails leaves its field out. `turn` is how a turn just
+ * ended; with none (a start, a rewrite) the record keeps what it said.
+ */
+const write = async ($: EngineInterface, turn?: Auto['turn']) => {
   const [sessionId, cwd, info, home, agents, at] = await Promise.all([
     $.session.id(),
     $.session.cwd(),
@@ -151,33 +179,64 @@ const record = async ($: EngineInterface, turn: Auto['turn']) => {
     $.clock.now(),
   ])
   // A hosted session's disk is not the person's, and no home is nowhere to write.
-  if (home === undefined || home === '' || info.isHosted === true) return
+  if (home === undefined || home === '' || info.isHosted === true) return undefined
+
+  const file = `${home}/.claude/pulse/sessions/${sessionId}.json`
+  const now = new Date(at).toISOString()
+  if (turn !== undefined) last = { sessionId, turn, lastTurnAt: now }
+  // Another chat in this process (a /clear, a resume) is not this one.
+  if (last?.sessionId !== sessionId) last = undefined
+  // A start after a reload or a resume: the record on disk knows the last turn.
+  last ??= await $.fs
+    .read(file)
+    .then(text => {
+      const { auto } = JSON.parse(text) as Partial<PulseRecord>
+
+      return auto !== undefined && TURNS.has(auto.turn) && typeof auto.lastTurnAt === 'string'
+        ? { sessionId, turn: auto.turn, lastTurnAt: auto.lastTurnAt }
+        : undefined
+    })
+    .catch(() => undefined)
+  // A chat with no turn yet is idle since it started.
+  last ??= { sessionId, turn: 'idle', lastTurnAt: now }
 
   // Two lines: this worktree's git directory, where the skill keeps the
   // board, and the one all worktrees share, whose folder names the product.
   const dirs = await run(
     $,
     ['git', 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'],
-    cwd,
+    { cwd, timeoutMs: GIT_MS },
   )
-  const [gitDir, common] = dirs === undefined ? [] : dirs.split('\n')
-  const isRepo = gitDir !== undefined && gitDir !== ''
+  // A git too old for `--path-format` (before 2.31) prints the flag back and
+  // relative paths: only an absolute path is taken, so the record then has
+  // the branch facts, no board, and the session's folder for its product.
+  const [gitDir, common] = (dirs === undefined ? [] : dirs.split('\n')).map(dir =>
+    dir.startsWith('/') ? dir : undefined,
+  )
+  const isRepo = dirs !== undefined
   const status = isRepo
-    ? await run($, ['git', '--no-optional-locks', 'status', '--porcelain=v2', '--branch'], cwd)
+    ? await run($, ['git', '--no-optional-locks', 'status', '--porcelain=v2', '--branch'], {
+        cwd,
+        timeoutMs: GIT_MS,
+      })
     : undefined
   const git = status === undefined ? undefined : gitOf(status)
-  const pr = git?.branch === undefined ? undefined : await prFor($, cwd, git.branch, at)
-  const board = isRepo
-    ? await $.fs.read(`${gitDir}/pulse.json`).then(boardOf, () => undefined)
-    : undefined
+  // Only what `gh` last said: asking it is `refresh`'s, and is never waited for.
+  const pr =
+    git?.branch === undefined
+      ? undefined
+      : ((await read($, prCache))[keyOf(cwd, git.branch)]?.pr ?? undefined)
+  const board =
+    gitDir === undefined
+      ? undefined
+      : await $.fs.read(`${gitDir}/pulse.json`).then(boardOf, () => undefined)
   const [workspace, surface, socket] = await Promise.all([
     $.env.get('CMUX_WORKSPACE_ID'),
     $.env.get('CMUX_SURFACE_ID'),
     $.env.get('CMUX_SOCKET_PATH'),
   ])
-  const now = new Date(at).toISOString()
   // A bare repository has no folder above its git directory: it is the name.
-  const root = common === undefined || common === '' ? cwd : common.replace(/\/\.git\/?$/, '')
+  const root = common === undefined ? cwd : common.replace(/\/\.git\/?$/, '')
 
   const pulse: PulseRecord = {
     v: 1,
@@ -189,9 +248,9 @@ const record = async ($: EngineInterface, turn: Auto['turn']) => {
     auto: {
       ...git,
       ...(pr === undefined ? {} : { pr }),
-      turn,
+      turn: last.turn,
       agentsOut: agents.filter(one => OUT.has(one.status)).length,
-      lastTurnAt: now,
+      lastTurnAt: last.lastTurnAt,
       ...(surface === undefined
         ? {}
         : {
@@ -207,19 +266,40 @@ const record = async ($: EngineInterface, turn: Auto['turn']) => {
 
   // One plain write: this API has no rename to make it one step, so a reader
   // can meet the file part written and must keep its last good copy.
-  await $.fs.write(
-    `${home}/.claude/pulse/sessions/${sessionId}.json`,
-    `${JSON.stringify(pulse, null, 2)}\n`,
-  )
+  await $.fs.write(file, `${JSON.stringify(pulse, null, 2)}\n`)
+
+  return { cwd, branch: git?.branch }
+}
+
+const queued = ($: EngineInterface, turn?: Auto['turn']) => {
+  const next = writing.then(() => write($, turn))
+  writing = next.catch(() => undefined)
+
+  return next
+}
+
+/**
+ * Writes the record from what is at hand, which is all the event waits for,
+ * then lets `gh` be asked behind it: a new answer writes the record again.
+ */
+const record = async ($: EngineInterface, turn?: Auto['turn']) => {
+  const on = await queued($, turn)
+  if (on?.branch === undefined) return
+  const { cwd, branch } = on
+  void refresh($, cwd, branch)
+    .then(isNew => (isNew ? queued($) : undefined))
+    .catch(() => undefined)
 }
 
 // This mod only watches: every hook passes the event on unchanged, and one
 // that fails is skipped, so the session behaves the same with or without it.
 export const register: Register = on => {
-  // A record from the first moment, so a new chat is there before its first turn.
+  // The process starting, or this mod loading: a chat opened here has its
+  // record before its first turn. One begun by /clear gets it at its first
+  // turn end.
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await record($, 'idle')
+    await record($)
 
     return started
   }).catch(($, e, next) => next(e))

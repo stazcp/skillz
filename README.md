@@ -286,7 +286,9 @@ and detail only when you ask for a row.
 ```
 
 Inside a git repository it also keeps the board in `pulse.json` in the git
-directory (per worktree, never committed), so other tools can show it.
+directory (per worktree, never committed), so other tools can show it. That
+write is one Bash command: a session that asks before running Bash asks for
+it too, and when it is refused pulse prints the board and skips the file.
 
 ## pulse-live
 

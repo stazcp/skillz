@@ -1,9 +1,9 @@
 # pulse-live
 
 Keeps one record per chat on disk, so a tool outside the conversation can show
-where every chat stands without asking the model. The record is written when a
-session starts and rewritten at every turn end of the main conversation, to
-`~/.claude/pulse/sessions/<session id>.json`:
+where every chat stands without asking the model. The record is written when
+Claude Code starts a session and rewritten at every turn end of the main
+conversation, to `~/.claude/pulse/sessions/<session id>.json`:
 
 ```json
 {
@@ -36,16 +36,21 @@ session starts and rewritten at every turn end of the main conversation, to
   this worktree's git directory, held to the shape above. It is absent until
   pulse has printed a board in the worktree, and it belongs to the worktree,
   not the chat: `writtenAt` says how old it is, so a reader can show a board
-  that lags `auto` as stale.
+  that lags `auto` as stale. Pulse writes the file with one Bash command, so
+  a session that asks before running Bash asks for that too; refused, there
+  is no board.
 - `auto` is what code reads for free at each turn end:
   - `branch`, `dirty` (changed and untracked files) and `ahead` (commits not
     on the upstream), from one `git status`. No `branch` on a detached HEAD,
     no `ahead` without an upstream, and none of the three outside git.
-  - `pr`, from `gh pr view` for the branch, asked at most once a minute.
-    `checks` is passed over total, skipped checks left out. Absent when the
-    branch has no PR, or `gh` is missing or not signed in.
+  - `pr`, from `gh pr view` for the branch, asked at most once a minute and
+    never waited for: the record is written first, and again when the answer
+    comes. `checks` is passed over total, skipped checks left out. Absent
+    when the branch has no PR, or `gh` is missing or not signed in; an ask
+    that fails (no network, say) keeps the last answer.
   - `turn`: how the last turn ended, `idle` (it answered), `aborted`, `error`
-    or `refusal`. `lastTurnAt` is when, or when the session started.
+    or `refusal`. `lastTurnAt` is when; for a chat with no turn yet, `idle`
+    and when it started.
   - `agentsOut`: agents still pending, running or waiting.
   - `terminal`: the cmux workspace, surface and socket, only when the chat
     runs inside cmux, so a board can point back at its terminal.
@@ -54,8 +59,11 @@ session starts and rewritten at every turn end of the main conversation, to
 
 It only watches. Every hook passes its event on unchanged, a read that fails
 leaves its field out, and a hook that fails is skipped, so the session behaves
-the same with or without it. This version draws nothing: the record is all it
-makes.
+the same with or without it. A start or a turn end waits for git and the
+write, a few milliseconds in an ordinary repository, and never for the
+network. This version draws nothing: the record is all it makes.
+
+A chat begun with `/clear` gets its record at its first turn end, not before.
 
 ## Reading the record
 
@@ -78,8 +86,9 @@ makes.
 ```
 
 Needs Claude Code 2.1.332 or later, running on your own machine (a hosted
-session writes nothing), on macOS or Linux. `git` gives the branch facts and
-`gh`, signed in, the PR; without either the record just has less in it. This
+session writes nothing), on macOS or Linux. `git` gives the branch facts
+(2.31 or later for the board and the product name too) and `gh`, signed in,
+the PR; without either the record just has less in it. This
 plugin is a hooks module (a "mod"), an early-access part of Claude Code that
 can change between releases.
 
