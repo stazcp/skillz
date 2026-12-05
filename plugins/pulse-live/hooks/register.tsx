@@ -327,6 +327,9 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
     ...(board === undefined ? {} : { board }),
   }
 
+  // The chat may have ended while git was read: its record is then no longer
+  // this process's to draw, nor its file's to take without its end.
+  if (sessionId === ended) return undefined
   // Kept for the row and the pane first, which draw it whether or not the
   // disk takes the file.
   await update($, kept, () => pulse).catch(() => undefined)
@@ -402,9 +405,11 @@ const send = async (
   pick: number | string,
   { act, drawn, isHeld = false }: { act: string; drawn?: string; isHeld?: boolean },
 ) => {
-  const held = await read($, kept)
-  const key = askedOf(held)
-  const answers = offered(held)
+  const [held, sessionId] = await Promise.all([read($, kept), $.session.id()])
+  // Only this chat's own record has a question this chat may answer.
+  const mine = held?.sessionId === sessionId ? held : null
+  const key = askedOf(mine)
+  const answers = offered(mine)
   if (key === undefined || answers.length === 0) {
     return 'Nothing to answer: the board has no question with answers to pick from.'
   }
@@ -464,7 +469,7 @@ const send = async (
   }
   const plain = async () => ((await submit().catch(() => false)) ? `sent: ${label}` : failed())
   try {
-    return (await submit(`${act}, to answer "${labelOf(held?.board?.needsYou?.question ?? '')}"`))
+    return (await submit(`${act}, to answer "${labelOf(mine?.board?.needsYou?.question ?? '')}"`))
       ? `sent: ${label}`
       : failed()
   } catch {
@@ -623,7 +628,10 @@ export const register: Register = on => {
 
     const { Box, Text } = $.ui.resolve(e)
     const width = Math.max(NARROW, e.props.bodyColumns)
-    const row = fit(rowOf(held, e.props.isWorking, width), width)
+    // How to answer is not said of a question already answered.
+    const was = await read($, answered)
+    const isOpen = !(was !== null && was.key === askedOf(held) && was.sent !== undefined)
+    const row = fit(rowOf(held, e.props.isWorking, isOpen ? width : 0), width)
 
     return (
       <Box>

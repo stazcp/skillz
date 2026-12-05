@@ -174,6 +174,24 @@ test('an answer that could not be sent says so and can be pressed again', async 
   expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: no'])
 })
 
+test("a question is only answered by the chat whose record holds it", async ($, on) => {
+  const { clock, prompts, world } = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  await $.turn.complete(TURN)
+  expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', BUTTONS])
+
+  // Another chat takes the process's place while the old record is still
+  // what is kept (a write that slipped past the chat's end, say): its
+  // question is not this chat's to answer, by button or by command.
+  world.sessionId = 's-0002'
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'answer-1' })
+  await ui.unmount()
+  const nothing = 'Nothing to answer: the board has no question with answers to pick from.'
+  expect(await command($, 'answer 1')).toBe(nothing)
+  await clock.settle()
+  expect(prompts).toEqual([])
+})
+
 test('a prompt the engine refuses once is sent once, and one it keeps refusing is not', async ($, on) => {
   const { prompts, world } = host(on, { ...REPO, board: JSON.stringify(ASKING), refusals: 1 })
   await $.turn.complete(TURN)
@@ -327,13 +345,20 @@ test('an answer the prompt would read as more than words is never offered', asyn
 })
 
 test('the row says how to answer when there is room for it', async ($, on) => {
-  const { world } = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const made = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const { world } = made
   await $.turn.complete(TURN)
   const row = '◆ lumen  Search rework  ✔3 ▶1 ✖1 ·1  needs you: Ship filters behind a flag?'
 
   expect(await rowOn($, { bodyColumns: 98 })).toBe(`${row}  /pulse-live to answer`)
   // One cell short, the question is not cut to make room for it.
   expect(await rowOn($, { bodyColumns: 97 })).toBe(row)
+
+  // Once answered, the row no longer says how.
+  const { clock } = made
+  expect(await command($, 'answer 1')).toBe('sending: Yes, behind a flag')
+  await clock.settle()
+  expect(await rowOn($, { bodyColumns: 120 })).toBe(row)
 
   // No answers to pick from, nothing to say about answering.
   world.board = JSON.stringify({ ...ASKING, needsYou: { question: ASKING.needsYou.question, answers: [] } })

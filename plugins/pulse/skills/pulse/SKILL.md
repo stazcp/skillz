@@ -130,8 +130,9 @@ PULSE
   wrote it and never shows one chat's question in another.
 - **Answers are plain words.** `needsYou.answers` holds the answers exactly as
   the Needs you line lists them. A tool may offer each as a button and send
-  the one picked back as the user's reply, so each is a few words (40
-  characters at most), on one line, and none starts with `/`, `!` or `#`.
+  the one picked back as the user's reply, so each is a few words on one
+  line, 40 characters at most (20 in a script written wide, such as Chinese
+  or Japanese), and none starts with `/`, `!` or `#`.
 - **Only the git directory.** The path is the one `git rev-parse --git-dir`
   prints, so each worktree keeps its own board and nothing is ever committed.
   Outside a git repository the command fails and writes nothing; never write
