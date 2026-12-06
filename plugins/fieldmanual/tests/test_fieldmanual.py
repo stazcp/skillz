@@ -656,6 +656,8 @@ class StampTest(Base):
         head = self.commit("init")
         self.assertEqual(self.stamp(*PAGES), 0)
         lines = self.readme().splitlines()
+        self.assertEqual(sum(l.startswith("checked_sources: ") for l in lines), 1, lines)
+        lines = [l for l in lines if not l.startswith("checked_sources: ")]
         self.assertEqual(lines, original[:2] + [f"checked_commit: {head}", original[3],
                                                 f"checked_date: {self.today}"] + original[5:])
 
@@ -682,7 +684,7 @@ class StampTest(Base):
         self.docs(stamp=None)
         head = self.commit("init")
         before = self.readme()
-        real_write = Path.write_text
+        real_write = Path.write_bytes
 
         def refuse_readme(path, *a, **k):
             if path.name == "README.md":
@@ -690,7 +692,7 @@ class StampTest(Base):
             return real_write(path, *a, **k)
 
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(Path, "write_text", refuse_readme), \
+        with mock.patch.object(Path, "write_bytes", refuse_readme), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = fm.stamp(self.root, DOCS, list(PAGES))
         self.assertEqual(code, 3)
@@ -954,18 +956,32 @@ class StampSafetyTest(Base):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_git_runs_without_the_repos_own_command_hooks(self):
-        marker = self.tmp / "ran"
-        hook = self.write("monitor.sh", f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", root=self.tmp)
-        hook.chmod(0o755)
+        ran = {k: self.tmp / f"ran-{k}" for k in ("monitor", "filter", "index-hook")}
+
+        def program(name, body):
+            p = self.write(name, f"#!/bin/sh\n{body}\n", root=self.tmp)
+            p.chmod(0o755)
+            return p
+
+        monitor = program("monitor.sh", f"touch '{ran['monitor']}'\nexit 1")
+        clean = program("clean.sh", f"touch '{ran['filter']}'\ncat")
         self.docs()
+        self.write(".gitattributes", "*.js filter=spy\n")
         self.commit("init")
-        self.git("config", "core.fsmonitor", str(hook))
+        self.git("config", "core.fsmonitor", str(monitor))
+        self.git("config", "filter.spy.clean", str(clean))
+        hook = self.root / ".git" / "hooks" / "post-index-change"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch '{ran['index-hook']}'\n")
+        hook.chmod(0o755)
         self.write("src/app.js", APP_JS + "// changed\n")
+        os.utime(self.root / "src/app.js", (1, 1))  # stat-dirty, so a refresh would read it
         self.quiet(fm.survey, self.root)
-        self.quiet(fm.check, self.root, DOCS)
+        self.quiet(fm.check, self.root, DOCS, 0)
         self.quiet(fm.drift, self.root, DOCS)
         self.quiet(fm.stamp, self.root, DOCS, [])
-        self.assertFalse(marker.exists())
+        for name, marker in ran.items():
+            self.assertFalse(marker.exists(), name)
 
 
 class CheckPointerTest(Base):
@@ -978,6 +994,37 @@ class CheckPointerTest(Base):
     def errors_for(self, body):
         self.docs(arch="# Architecture\n\n" + body + "\n")
         return [m for _, _, m in self.check()["errors"]]
+
+    def test_bare_dotted_names_issue_refs_imports_and_hash_routes_are_not_paths(self):
+        self.assertEqual(self.errors_for("`Node.js`, `Next.js`, `request.json`, `res.json`, "
+                                         "`vercel/next.js#4567`, `../services/fees.js`, `/#/settings`"), [])
+
+    def test_symbols_by_file_type(self):
+        self.write("scripts/migrate.sh", "# deploy helper\necho \"$DEPLOY_ENV\"\n")
+        self.write("src/User.php", "<?php\n$config = load();\n")
+        self.write("web/app.css", "/* nav */\n#main-nav { color: red; }\n")
+        self.write("src/model.rs", "#[derive(Serialize)]\npub struct Loan;\nimpl Loan {\n    pub fn close(&self) {}\n}\n")
+        self.write("docs/guide.md", "# Guide\n\n## Getting started\n\nHello.\n")
+        self.assertEqual(self.errors_for(
+            "`scripts/migrate.sh#DEPLOY_ENV`, `src/User.php#config`, `web/app.css#main-nav`, "
+            "`src/model.rs#Serialize`, `src/model.rs#Loan::close`, `docs/guide.md#getting-started`, "
+            "`docs/guide.md#Getting started`"), [])
+        self.assertEqual(len(self.errors_for("`src/model.rs#Loan::open`")), 1)
+        self.assertEqual(len(self.errors_for("`docs/guide.md#Installing`")), 1)
+
+    def test_path_with_a_space_is_cannot_check_never_dropped(self):
+        self.docs(arch="# Architecture\n\n`src/my parcels.js#track`.\n")
+        r = self.check()
+        self.assertEqual(len(r["cannot_check"]), 1, r)
+
+    def test_symlinked_docs_folder_is_an_error(self):
+        real = self.root / "handbook"
+        real.mkdir()
+        self.page("README.md", "# Docs\n", root=self.tmp / "elsewhere")
+        (self.root / "docs").mkdir()
+        os.symlink(self.tmp / "elsewhere" / DOCS, self.root / DOCS)
+        r = self.check()
+        self.assertTrue(any("symlink" in m for _, _, m in r["errors"]), r["errors"])
 
     def test_missing_root_level_file_is_an_error(self):
         for span, missing in (("`gone.py#handler`", "gone.py"), ("`Makefile`", "Makefile"),
@@ -1019,7 +1066,66 @@ class CheckPointerTest(Base):
             self.assertIn("outside the repository", e)
 
 
+class LineEndingTest(Base):
+    def test_crlf_page_keeps_one_frontmatter_and_its_line_endings(self):
+        self.init_repo()
+        self.project()
+        self.docs()
+        crlf = "---\r\ntitle: Docs\r\nchecked_commit: none\r\nchecked_date: 2020-01-01\r\n---\r\n\r\n# Docs\r\n"
+        (self.root / DOCS / "README.md").write_bytes(crlf.encode())
+        head = self.commit("init")
+        self.assertEqual(self.quiet(fm.stamp, self.root, DOCS, ["README.md"]), 0)
+        data = (self.root / DOCS / "README.md").read_bytes()
+        self.assertEqual(data.count(b"---"), 2, data)
+        self.assertEqual(data.count(b"\n"), data.count(b"\r\n"), data)
+        self.assertEqual(fm.read_stamp(self.root, f"{DOCS}/README.md")[0], head)
+
+
 class MaxBehindTest(Base):
+    def test_stamp_from_before_the_first_commit_fails_once_there_are_commits(self):
+        self.init_repo()
+        self.project()
+        self.docs(stamp=("none", "2026-01-01"))
+        self.commit("init")
+        r = fm.check(self.root, DOCS, max_behind=5)
+        self.assertEqual(len(r["errors"]), len(PAGES), r["errors"])
+        self.assertEqual(fm.check(self.root, DOCS)["errors"], [])
+
+    def squash_setup(self):
+        self.init_repo()
+        self.project()
+        self.docs(stamp=None)
+        self.commit("init")
+        bare = self.tmp / "origin.git"
+        self.git("init", "-q", "--bare", str(bare), cwd=self.tmp)
+        self.git("remote", "add", "origin", str(bare))
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin")
+        self.git("remote", "set-head", "origin", "main")
+        self.git("checkout", "-q", "-b", "feature")
+        self.write("src/app.js", APP_JS + "// feature work\n")
+        self.commit("feature work")
+        self.assertEqual(self.quiet(fm.stamp, self.root, DOCS, list(PAGES)), 0)
+        self.commit("stamp")
+
+    def test_drift_right_after_stamping_on_a_branch_lists_nothing(self):
+        self.squash_setup()
+        d = fm.drift(self.root, DOCS)
+        self.assertEqual(d["pages"], [], d)
+
+    def test_after_a_squash_merge_an_unchanged_page_is_current(self):
+        self.squash_setup()
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--squash", "feature")
+        self.commit("feature (squashed)")
+        self.git("branch", "-q", "-D", "feature")
+        self.assertEqual(fm.check(self.root, DOCS, max_behind=0)["errors"], [])
+        self.assertEqual(fm.drift(self.root, DOCS)["pages"], [])
+        self.write("src/app.js", APP_JS + "// after the merge\n")
+        self.commit("later")
+        late = sorted(d for d, _, m in fm.check(self.root, DOCS, max_behind=0)["errors"])
+        self.assertIn(f"{DOCS}/architecture.md", late)
+
     def test_unknown_count_fails_under_max_behind(self):
         self.init_repo()
         self.project()

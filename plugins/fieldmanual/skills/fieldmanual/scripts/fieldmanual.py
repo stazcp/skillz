@@ -19,9 +19,9 @@ check   every path the docs name must exist, every `path#symbol` must still
         secret-shaped string or a value from a local env file, and nothing
         may point outside the repository. A pointer it cannot check is
         listed (--strict makes it an error). Exit 1 on an error.
-drift   per page, what changed in the code it names since the commit the
-        page was checked against; and, since the index was checked, what is
-        new that no page names.
+drift   per page, what the commits since the page was checked changed in
+        the code it names (committed history only); and, since the index was
+        checked, what is new that no page names.
 stamp   record the commit and date a page was checked against, in its
         frontmatter: the pages named, or with none named every page that
         already carries a stamp. Never through a symlink, never outside the
@@ -37,6 +37,7 @@ optional, but drift needs it.
 import argparse
 import datetime
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -45,9 +46,10 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-FRONT_RE = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.S)
-COMMIT_RE = re.compile(r"(?m)^checked_commit:[ \t]*[\"']?([0-9a-f]{7,40}|none)[\"']?[ \t]*$")
-DATE_RE = re.compile(r"(?m)^checked_date:[ \t]*[\"']?(\d{4}-\d{2}-\d{2})[\"']?[ \t]*$")
+FRONT_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
+COMMIT_RE = re.compile(r"(?m)^checked_commit:[ \t]*[\"']?([0-9a-f]{7,40}|none)[\"']?[ \t\r]*$")
+DATE_RE = re.compile(r"(?m)^checked_date:[ \t]*[\"']?(\d{4}-\d{2}-\d{2})[\"']?[ \t\r]*$")
+SOURCES_RE = re.compile(r"(?m)^checked_sources:[ \t]*[\"']?([0-9a-f]{16,64})[\"']?[ \t\r]*$")
 BLOCK_START = "<!-- fieldmanual:start -->"
 BLOCK_END = "<!-- fieldmanual:end -->"
 DEFAULT_DOCS = "docs/internal"
@@ -130,17 +132,22 @@ MAX_EDGES = 25
 
 # ---------- small helpers ----------
 
-# Every git command here only reads. These options keep the repo's own config
-# from running a program while it does: a file-system monitor, a pager, an
-# external diff or a text conversion. Read-only commands run no hooks.
-GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "diff.external=",
-            "--no-pager"]
+# git here reads committed history (log, rev-list, cat-file, a diff between
+# two commits) and the list of files (ls-files); it never compares the working
+# tree or refreshes the index, and the script reads file contents itself.
+# These options and settings close the known ways a repo's own git config
+# starts a program on such commands (a file-system monitor, a pager, an
+# external diff, optional index writes). That is not a sandbox: use the
+# script on repositories you trust.
+GIT_SAFE = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.pager=cat",
+            "-c", "diff.external=", "--no-pager"]
 GIT_ENV_DROP = ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS")
 
 
 def run_git(root, *args):
     """Return stdout of a git command, or None when git or the repo is missing."""
     env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
     try:
         p = subprocess.run(["git", "-C", str(root)] + GIT_SAFE + list(args),
                            capture_output=True, text=True, timeout=60, env=env,
@@ -580,19 +587,26 @@ LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?(?::\d+)?$")
 EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 
 
-BAD_PATH = re.compile(r"[\s=<>|{}$,;!?\"'\\^%&]|://")
-# file types a bare name with no folder is taken to be a path to, at the repo root
+BAD_PATH = re.compile(r"[\t\r\n=<>|{}$,;!?\"'\\^%&]|://")
+# file types a bare root name followed by `#symbol` is taken to be a path to
 ROOT_FILE_EXT = CODE_EXT | {"md", "mdx", "json", "yaml", "yml", "toml", "ini", "cfg", "txt", "lock", "xml",
-                            "gradle", "mk", "dockerfile"}
+                            "gradle", "mk", "dockerfile", "css", "scss", "html"}
 
 
 def parse_span(text):
-    """Split a code span into (path, symbol), or None when it cannot be a path.
+    """Split a code span into (path, symbol), or None when it is not a pointer.
 
-    `path#symbol` is a pointer whenever the part before `#` reads as a path;
-    the symbol may be an identifier, `Class.method`, a call such as `run()`
-    (the parentheses are dropped) or a route such as `POST /loans`, which is
-    looked for as written.
+    The rule, as SKILL.md states it for writers:
+    - `path#symbol` is a pointer whenever the part before `#` reads as a path
+      (no leading `/`, `-`, `@`, `~` or `+`). The symbol may be an identifier,
+      `Class.method` or `Type::method`, a call such as `run()` (the
+      parentheses are dropped), a route such as `POST /loans`, or in Markdown
+      a heading as written or as its anchor. A symbol of digits only
+      (`owner/repo#123`) is an issue reference, not a pointer.
+    - Without `#`: a span with a `/` is a path; a bare name with no `/` is a
+      path when the file exists, or when it is a well-known file name
+      (`Makefile`, `package.json`). A span starting `../` is a relative
+      import as code writes it, not a pointer from the repo root.
     """
     text = text.strip()
     if "#" in text and not text.startswith("#") and "://" not in text:
@@ -603,13 +617,15 @@ def parse_span(text):
         symbol = symbol.strip().rstrip(".,;")
         if symbol.endswith("()"):
             symbol = symbol[:-2].rstrip()
-        if path and symbol and not BAD_PATH.search(path):
-            return path, symbol
-        return None
+        if not path or not symbol or symbol.isdigit() or path[0] in "-@/~+" or path.startswith("../"):
+            return None
+        if BAD_PATH.search(path):
+            return None
+        return path, symbol
     text = text.rstrip(".,:;")
     if text.startswith("./"):
         text = text[2:]
-    if not text or SKIP_SPAN.search(text):
+    if not text or SKIP_SPAN.search(text) or text.startswith("../"):
         return None
     if re.search(r"[()\[\]]", text) and "/" not in text:
         return None  # a call or an index, not a route folder like app/(shop)/[id]/
@@ -619,11 +635,13 @@ def parse_span(text):
     return path, None
 
 
-def looks_like_path(path, root_entries):
+def looks_like_path(path, root_entries, symbol=None):
     """True when a span that does not exist was still clearly meant as a path."""
+    if " " in path:
+        return False  # never claimed as missing; check lists it as cannot check
     if "/" not in path:
-        # a bare name: a manifest, or a file type that lives at a repo root
-        return path in MANIFESTS or ext_of(path) in ROOT_FILE_EXT
+        # a bare name: a well-known file, or any root file a `#symbol` points into
+        return path in MANIFESTS or (bool(symbol) and ext_of(path) in ROOT_FILE_EXT)
     first = path.split("/", 1)[0]
     if first in SKIP_DIRS:
         return False
@@ -711,7 +729,7 @@ def read_stamp(root, page):
     return parse_stamp((read_text(Path(root) / page, 400_000) or "")[:4000])
 
 
-HEAD_RE = re.compile(r"(?m)^checked_head:[ \t]*[\"']?([0-9a-f]{7,40})[\"']?[ \t]*$")
+HEAD_RE = re.compile(r"(?m)^checked_head:[ \t]*[\"']?([0-9a-f]{7,40})[\"']?[ \t\r]*$")
 
 
 def read_head_stamp(root, page):
@@ -785,8 +803,29 @@ def resolve(root, ref):
     return target.exists(), target
 
 
-COMMENT_LINE = re.compile(r"^\s*(//|/\*|\*|--|;|%|<!--|#(?!\s*(define|undef|if|ifdef|ifndef|elif|else|endif|"
-                          r"include|import|pragma)\b))")
+# Comment line starts by file type. A type not listed here has no comment
+# lines skipped: a missed comment is a weaker check, a wrong one a false error.
+HASH_COMMENT = re.compile(r"^\s*#(?![\[!])")
+SLASH_COMMENT = re.compile(r"^\s*(//|/\*|\*)")
+COMMENTS = {}
+for _ext in ("py", "rb", "sh", "bash", "zsh", "pl", "r", "yaml", "yml", "toml", "tf", "ex", "exs",
+             "nim", "ps1", "mk", "cmake", "dockerfile", "graphql", "gql", "jl", "cr", "coffee"):
+    COMMENTS[_ext] = [HASH_COMMENT]
+for _ext in ("js", "jsx", "ts", "tsx", "mjs", "cjs", "go", "rs", "java", "kt", "kts", "swift", "c", "h",
+             "cc", "cpp", "hpp", "cs", "fs", "scala", "dart", "sol", "zig", "vue", "svelte", "m", "mm",
+             "proto", "css", "scss", "less", "groovy", "gradle"):
+    COMMENTS[_ext] = [SLASH_COMMENT]
+COMMENTS["php"] = [SLASH_COMMENT, HASH_COMMENT]
+for _ext in ("sql", "lua", "hs", "elm", "ada"):
+    COMMENTS[_ext] = [re.compile(r"^\s*--")]
+for _ext in ("clj", "lisp", "el", "scm", "asm", "ini"):
+    COMMENTS[_ext] = [re.compile(r"^\s*;")]
+COMMENTS["erl"] = [re.compile(r"^\s*%")]
+COMMENTS["html"] = [re.compile(r"^\s*<!--")]
+
+
+def slug(text):
+    return re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
 
 
 def heading_slugs(text):
@@ -795,27 +834,29 @@ def heading_slugs(text):
     for line in text.splitlines():
         m = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
         if m:
-            slug = re.sub(r"[^\w\- ]", "", m.group(1).lower()).replace(" ", "-")
-            slugs.add(slug)
+            slugs.add(slug(m.group(1)))
     return slugs
 
 
-def symbol_found(body, symbol, markdown=False):
+def symbol_found(body, symbol, kind=""):
     """Whether a file holds a symbol, as far as text can tell.
 
-    An identifier must appear on a line that is not a comment line, as a
-    whole word; `Class.method` needs both parts. A symbol holding a space or
-    a slash (a route, `POST /loans`) is looked for as written, comments
-    included. In Markdown the symbol is a heading anchor. Limits: a name in
-    a string or a trailing comment still counts.
+    kind is the file's extension. An identifier must appear as a whole word
+    on a line that is not a comment line for that file type (a `$` before it,
+    as in shell or PHP, is fine); `Class.method` and `Type::method` need
+    every part. A symbol holding a space or a slash (a route, `POST /loans`)
+    is looked for as written, comments included. In Markdown the symbol is a
+    heading, as written or as its anchor. Limits: a name in a string or after
+    code on the same line still counts.
     """
-    if markdown:
-        return symbol.lower() in heading_slugs(body)
+    if kind in ("md", "mdx"):
+        return slug(symbol) in heading_slugs(body)
     if re.search(r"[\s/]", symbol):
         return symbol in body
-    code = "\n".join(l for l in body.splitlines() if not COMMENT_LINE.match(l))
-    parts = symbol.split(".") if re.fullmatch(r"[\w$]+(\.[\w$]+)+", symbol) else [symbol]
-    return all(re.search(r"(?<![A-Za-z0-9_$])" + re.escape(p) + r"(?![A-Za-z0-9_$])", code) for p in parts)
+    skip = COMMENTS.get(kind, [])
+    code = "\n".join(l for l in body.splitlines() if not any(c.match(l) for c in skip))
+    parts = re.split(r"\.|::", symbol) if re.fullmatch(r"[\w$-]+((\.|::)[\w$-]+)+", symbol) else [symbol]
+    return all(re.search(r"(?<![A-Za-z0-9_])" + re.escape(p) + r"(?![A-Za-z0-9_])", code) for p in parts if p)
 
 
 # ---------- check ----------
@@ -861,10 +902,93 @@ def lint_mermaid(start, lines):
     return notes
 
 
+def stamp_base(root, page, sha):
+    """The commit to compare a page against, or None when history cannot say.
+
+    A stamp made on a branch records where the branch left the default branch
+    (checked_commit) and the branch's own commit (checked_head). While that
+    head is in this history, count from it, so a fresh stamp is never behind.
+    """
+    head_then = read_head_stamp(root, page)
+    if head_then and run_git(root, "merge-base", "--is-ancestor", head_then, "HEAD") is not None:
+        return head_then
+    if sha and sha != "none" and run_git(root, "cat-file", "-e", sha + "^{commit}") is not None:
+        return sha
+    return None
+
+
+def named_paths(refs, doc):
+    """The paths a page names, as the stamp's content hash covers them."""
+    return sorted({r.path.rstrip("/") for r in refs
+                   if r.doc == doc and r.kind == "span" and "*" not in r.path and r.path.rstrip("/")})
+
+
+def tracked_files(root):
+    out = run_git(root, "ls-files", "-z")
+    return [f for f in (out or "").split("\0") if f] if out is not None else None
+
+
+def sources_hash(root, paths, digests=None):
+    """A hash of what the named paths hold now: each file's bytes, and for a
+    folder its tracked files. Read with Python, not git."""
+    root = Path(root)
+    digests = {} if digests is None else digests
+    if "__tracked__" not in digests:
+        digests["__tracked__"] = tracked_files(root)
+    tracked = digests["__tracked__"]
+
+    def digest(rel):
+        if rel not in digests:
+            f = root / rel
+            try:
+                if f.is_symlink() or not f.is_file() or not inside(f, root):
+                    digests[rel] = "-"
+                else:
+                    h = hashlib.sha256()
+                    with open(f, "rb") as fh:
+                        for chunk in iter(lambda: fh.read(1 << 20), b""):
+                            h.update(chunk)
+                    digests[rel] = h.hexdigest()
+            except OSError:
+                digests[rel] = "-"
+        return digests[rel]
+
+    h = hashlib.sha256()
+    for rel in paths:
+        h.update(rel.encode("utf-8", "surrogateescape") + b"\0")
+        target = root / rel
+        if not inside(os.path.normpath(target), root) or target.is_symlink():
+            h.update(b"-\n")
+        elif target.is_file():
+            h.update(digest(rel).encode() + b"\n")
+        elif target.is_dir() and tracked is not None:
+            prefix = rel + "/"
+            for f in tracked:
+                if f.startswith(prefix):
+                    h.update(f.encode("utf-8", "surrogateescape") + b"\0" + digest(f).encode() + b"\n")
+        else:
+            h.update(b"-\n")
+    return h.hexdigest()[:32]
+
+
+def read_sources_stamp(root, page):
+    m = FRONT_RE.match((read_text(Path(root) / page, 400_000) or "")[:4000])
+    h = SOURCES_RE.search(m.group(1)) if m else None
+    return h.group(1) if h else None
+
+
+def sources_match(root, page, paths, digests):
+    recorded = read_sources_stamp(root, page)
+    return bool(recorded) and recorded == sources_hash(root, paths, digests)
+
+
 def check(root, docs, max_behind=None, strict=False):
     root = Path(root)
     errors, warnings, info, cannot = [], [], [], []
     base = root / docs
+    if base.is_symlink() or any(p.is_symlink() for p in base.parents if inside(p, root) and p != root):
+        errors.append((docs, 0, "the docs folder is a symlink; fieldmanual never follows one (use the real folder)"))
+        return {"errors": errors, "warnings": warnings, "info": info, "checked": 0, "cannot_check": cannot}
     if not base.is_dir():
         errors.append((docs, 0, "docs folder not found"))
         return {"errors": errors, "warnings": warnings, "info": info, "checked": 0, "cannot_check": cannot}
@@ -890,7 +1014,7 @@ def check(root, docs, max_behind=None, strict=False):
             if not exists:
                 errors.append((*where, f"broken link ({ref.raw})"))
             continue
-        if exists or looks_like_path(ref.path, root_entries):
+        if exists or looks_like_path(ref.path, root_entries, ref.symbol):
             grounded_lines.add(where)
         if exists:
             checked += 1
@@ -907,13 +1031,16 @@ def check(root, docs, max_behind=None, strict=False):
                 body = file_cache[target]
                 if body is None:
                     why = "the file is too large or unreadable to search"
-                elif not symbol_found(body, ref.symbol, target.suffix.lower() in (".md", ".mdx")):
+                elif not symbol_found(body, ref.symbol, ext_of(target.name) or target.name.lower()):
                     errors.append((*where, f"`{ref.path}` no longer contains `{ref.symbol}`"))
             if why:
                 cannot.append((*where, f"cannot check `{ref.raw}`: {why}"))
-        elif not planned and looks_like_path(ref.path, root_entries):
+        elif not planned and looks_like_path(ref.path, root_entries, ref.symbol):
             checked += 1
             errors.append((*where, f"missing path `{ref.path}`"))
+        elif " " in ref.path and ("/" in ref.path or EXT_RE.search(ref.path)):
+            cannot.append((*where, f"cannot check `{ref.raw}`: no such path, and a path with a space may be "
+                                   "prose; write the path exactly as it is in the repo"))
     if strict:
         errors += cannot
 
@@ -948,10 +1075,12 @@ def check(root, docs, max_behind=None, strict=False):
         warnings.append(("AGENTS.md", 0, "no agent file points at the docs (fieldmanual block not found)"))
 
     in_git = run_git(root, "rev-parse", "--git-dir") is not None
+    has_commits = in_git and run_git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}") is not None
     named = defaultdict(set)
     for ref in refs:
         if ref.kind == "span" and "*" not in ref.path and (root / ref.path).exists():
             named[ref.doc].add(ref.path.rstrip("/"))
+    digests = {}
     pages = []
     for doc in doc_files(root, docs):
         sha, date = read_stamp(root, doc)
@@ -960,29 +1089,32 @@ def check(root, docs, max_behind=None, strict=False):
         if not sha:
             errors.append((doc, 0, "no stamp: the frontmatter must give checked_commit and checked_date"))
             continue
-        if not in_git or sha == "none":
+        if not in_git:
             continue
-        if run_git(root, "cat-file", "-e", sha + "^{commit}") is None:
-            msg = (f"checked_commit {sha[:10]} is not in this clone (squashed away, or a shallow clone); "
-                   "drift cannot tell what changed since")
+        if sha == "none":
+            if has_commits and max_behind is not None:
+                errors.append((doc, 0, "stamped before the repo had a commit (checked_commit: none); "
+                                       "cannot tell how far behind it is: re-check the page and stamp it again"))
+            continue
+        base = stamp_base(root, doc, sha)
+        if base is None and not sources_match(root, doc, named_paths(refs, doc), digests):
+            msg = (f"checked_commit {sha[:10]} is not in this clone (squashed away, or a shallow clone), and "
+                   "what the page names has changed since")
             if max_behind is not None:
                 errors.append((doc, 0, msg + "; cannot tell how far behind it is (fetch full history)"))
             else:
                 warnings.append((doc, 0, msg))
             continue
-        # a stamp made on a branch records where the branch left the default
-        # branch, and the branch's HEAD then: count from that HEAD while it is
-        # still in this history, so a fresh stamp is never behind
-        since = sha
-        head_then = read_head_stamp(root, doc)
-        if head_then and run_git(root, "merge-base", "--is-ancestor", head_then, "HEAD") is not None:
-            since = head_then
         specs = [":(literal)" + p for p in sorted(named.get(doc, ()))[:300]]
-        if specs:
-            n = run_git(root, "rev-list", "--count", f"{since}..HEAD", "--", *specs)
-            page["behind"] = int(n.strip()) if n and n.strip().isdigit() else None
-        else:
+        if base is None or not specs:
             page["behind"] = 0
+        else:
+            n = run_git(root, "rev-list", "--count", f"{base}..HEAD", "--", *specs)
+            page["behind"] = int(n.strip()) if n and n.strip().isdigit() else None
+            # commits can touch a file and leave it as it was (a squash merge
+            # of the branch the page was stamped on): unchanged content is current
+            if page["behind"] != 0 and sources_match(root, doc, named_paths(refs, doc), digests):
+                page["behind"] = 0
         if max_behind is None:
             continue
         if page["behind"] is None:
@@ -1018,15 +1150,18 @@ def print_check(r):
 # ---------- drift ----------
 
 def changes_since(root, sha):
-    """({path: status}, basis) for the working tree against a stamped commit.
+    """({path: status}, basis): what the commits since a stamped commit changed,
+    plus files git does not track yet.
 
-    None when that commit is not in this clone: a date is no stand-in, since a
-    commit merged later can carry an earlier date, so the caller says it
-    cannot tell.
+    Committed history only: git never compares the working tree here, so
+    uncommitted edits to tracked files do not show. None when the commit is
+    not in this clone: a date is no stand-in, since a commit merged later can
+    carry an earlier date, so the caller says it cannot tell.
     """
     if sha in (None, "none") or run_git(root, "cat-file", "-e", sha + "^{commit}") is None:
         return None, None
-    out = run_git(root, "diff", "-z", "--no-ext-diff", "--no-textconv", "--relative", "--name-status", "-M", sha)
+    out = run_git(root, "diff", "-z", "--no-ext-diff", "--no-textconv", "--relative", "--name-status", "-M",
+                  sha, "HEAD")
     if out is None:
         return None, None
     changes = {}
@@ -1080,15 +1215,30 @@ def drift(root, docs, only=()):
 
     cache = {}
 
+    digests = {}
+
     def since(page):
-        """(changes, basis), or (None, "unstamped") / (None, "unknown")."""
+        """(changes, basis), or (None, "unstamped") / (None, "unknown").
+
+        Counts from the stamp's own branch commit while it is in this history.
+        When the page's named files hold exactly what they held when it was
+        stamped (say, after a squash merge), the page is current.
+        """
         sha, _ = read_stamp(root, page)
         if not sha:
             return None, "unstamped"
-        if sha not in cache:
-            changes, basis = changes_since(root, sha)
-            cache[sha] = (relevant(changes), basis) if changes is not None else (None, "unknown")
-        return cache[sha]
+        base = stamp_base(root, page, sha)
+        if base is None:
+            if sources_match(root, page, named_paths(refs, page), digests):
+                return {}, "unchanged since it was stamped (same content)"
+            return None, "unknown"
+        if base not in cache:
+            changes, basis = changes_since(root, base)
+            cache[base] = (relevant(changes), basis) if changes is not None else (None, "unknown")
+        changes, basis = cache[base]
+        if changes and page != index and sources_match(root, page, named_paths(refs, page), digests):
+            return {}, "unchanged since it was stamped (same content)"
+        return changes, basis
 
     report, unstamped, cannot_tell = [], [], []
     for page in pages:
@@ -1276,46 +1426,53 @@ def stamp(root, docs, only=()):
     if commit != "none" and head and commit != head:
         lines.append(f"checked_head: {head}")
     refused = []
+    digests = {}
+    page_lines = {}
     for page in pages:
         path = root / page
         text = texts[page]
+        refs, _, _ = scan_doc(root, page, text)
+        own = lines + [f"checked_sources: {sources_hash(root, named_paths(refs, page), digests)}"]
+        page_lines[page] = own
+        nl = "\r\n" if "\r\n" in text else "\n"
         m = FRONT_RE.match(text)
         if m:
-            new = {l.split(":", 1)[0]: l for l in lines}
+            new = {l.split(":", 1)[0]: l for l in own}
             body = []
             for l in m.group(1).splitlines():
                 key = l.split(":", 1)[0]
                 if key in new:
                     l = new.pop(key)
-                elif re.match(r"checked_(commit|date|head):", l):
-                    continue  # a second copy of a key already replaced, or a stale head
+                elif re.match(r"checked_(commit|date|head|sources):", l):
+                    continue  # a second copy of a key already replaced, or a stale one
                 body.append(l)
-            text = "---\n" + "\n".join(list(new.values()) + body) + "\n---\n" + text[m.end():]
+            rest = text[m.end():]
+            text = "---" + nl + nl.join(body + list(new.values())) + nl + "---" + nl + rest
         else:
-            text = "---\n" + "\n".join(lines) + "\n---\n\n" + text.lstrip("\n")
+            text = "---" + nl + nl.join(own) + nl + "---" + nl + nl + text.lstrip("\r\n")
         if path.is_symlink() or not inside(path, base):
             refused.append(page)
             continue
         try:
-            path.write_text(text, encoding="utf-8")
+            path.write_bytes(text.encode("utf-8"))  # bytes: keep the page's own line endings
         except OSError as e:
             refused.append(page)
             print(f"fieldmanual stamp: could not write {esc(page)}: {e.strerror or e}", file=sys.stderr)
     note = ""
     if commit != "none" and head and commit != head:
         note = f" (where this branch left the default branch; HEAD is {head[:10]})"
-    dirty = run_git(root, "status", "--porcelain", "--", ".", f":(exclude){docs}")
-    if dirty and dirty.strip():
-        note += "; the working tree has uncommitted code changes the stamp does not cover"
     if skipped:
         say("not ours, skipped: " + ", ".join(skipped) + " (no stamp; name a page to stamp it)")
     if refused:
         # a sandbox that lets the shell read the repo but not write to it: the
         # values are still the script's, so the pages can take them by hand
         say(f"stamped {len(pages) - len(refused)} of {len(pages)} pages under {docs}/ at {commit[:10]}{note}")
-        say("could not write " + ", ".join(refused) + f". Add these {len(lines)} lines, exactly, to the "
-            "frontmatter of each (replacing any checked_ lines already there):")
-        print("\n" + "\n".join(lines) + "\n")
+        say("could not write " + ", ".join(refused) + ". Add the lines below, exactly, to the frontmatter "
+            "of each page named (replacing any checked_ lines already there):")
+        for page in refused:
+            say(f"\n{page}:")
+            print("\n".join(page_lines[page]))
+        print()
         return 3
     say(f"stamped {len(pages)} pages under {docs}/ at {commit[:10]}{note}")
     return 0

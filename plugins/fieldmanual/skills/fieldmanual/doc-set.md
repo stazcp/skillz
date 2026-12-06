@@ -22,7 +22,10 @@ Contents: [Every page](#every-page) · [README.md](#readmemd-the-index) ·
   A path alone is enough for "this file is where X lives"; add `#symbol`
   when the claim is about what one function, class, route or table does.
   The checker looks for the symbol as a whole word in that file, so write it
-  as it appears in the code.
+  as it appears in the code (`Booking.close` or `Booking::close` for a
+  method, `POST /rentals` for a route). In a Markdown file the symbol is a
+  heading, as written or as its anchor. A root file needs a symbol to be
+  checked when it goes missing (`main.py#main`).
 - Uses names people use, with the code's name beside it when they differ:
   "a rental (a `Booking` in code)".
 - Links to other pages with normal relative links (`[data model](data-model.md)`).
