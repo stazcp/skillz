@@ -956,7 +956,7 @@ class StampSafetyTest(Base):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_git_runs_without_the_repos_own_command_hooks(self):
-        ran = {k: self.tmp / f"ran-{k}" for k in ("monitor", "filter", "index-hook")}
+        ran = {k: self.tmp / f"ran-{k}" for k in ("monitor", "filter", "index-hook", "verify")}
 
         def program(name, body):
             p = self.write(name, f"#!/bin/sh\n{body}\n", root=self.tmp)
@@ -974,6 +974,18 @@ class StampSafetyTest(Base):
         hook.parent.mkdir(exist_ok=True)
         hook.write_text(f"#!/bin/sh\ntouch '{ran['index-hook']}'\n")
         hook.chmod(0o755)
+        # a signed commit, and settings that would verify it whenever log shows it
+        verify = program("verify.sh", f"touch '{ran['verify']}'\nexit 1")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        parent = self.git("rev-parse", "HEAD")
+        who = f"test <test@example.invalid> {int(datetime.datetime.now().timestamp())} +0000"
+        raw = (f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n"
+               "gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned\n")
+        obj = subprocess.run(GIT + ["hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.root, input=raw,
+                             capture_output=True, text=True, env=self.env).stdout.strip()
+        self.git("update-ref", "HEAD", obj)
+        self.git("config", "log.showSignature", "true")
+        self.git("config", "gpg.program", str(verify))
         self.write("src/app.js", APP_JS + "// changed\n")
         os.utime(self.root / "src/app.js", (1, 1))  # stat-dirty, so a refresh would read it
         self.quiet(fm.survey, self.root)
@@ -1079,6 +1091,38 @@ class LineEndingTest(Base):
         self.assertEqual(data.count(b"---"), 2, data)
         self.assertEqual(data.count(b"\n"), data.count(b"\r\n"), data)
         self.assertEqual(fm.read_stamp(self.root, f"{DOCS}/README.md")[0], head)
+
+
+class UncommittedTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.init_repo()
+        self.project()
+        self.docs(arch="# Architecture\n\nEntry is `src/app.js`; tracking is in `src/parcels/`.\n", stamp=None)
+        self.commit("init")
+        self.assertEqual(self.quiet(fm.stamp, self.root, DOCS, list(PAGES)), 0)
+        self.commit("stamp")
+
+    def test_uncommitted_edit_to_a_named_file_or_folder_is_not_current(self):
+        for rel, text in (("src/app.js", APP_JS + "// not committed\n"),
+                          ("src/parcels/track.js", "export const track = () => 2;\n")):
+            with self.subTest(rel=rel):
+                self.git("checkout", "-q", "--", ".")
+                self.write(rel, text)
+                d = fm.drift(self.root, DOCS)
+                arch = next((p for p in d["pages"] if p["page"].endswith("architecture.md")), None)
+                self.assertIsNotNone(arch, d)
+                self.assertTrue(arch["uncommitted"], arch)
+                p = self.run_cli("drift", "--root", str(self.root))
+                self.assertIn("uncommitted changes", p.stdout)
+                self.assertNotIn("no page names code that changed", p.stdout)
+                errs = [m for d_, _, m in fm.check(self.root, DOCS, max_behind=0)["errors"]
+                        if d_.endswith("architecture.md")]
+                self.assertTrue(any("uncommitted" in m for m in errs), errs)
+
+    def test_clean_tree_right_after_stamping_is_current(self):
+        self.assertEqual(fm.drift(self.root, DOCS)["pages"], [])
+        self.assertEqual(fm.check(self.root, DOCS, max_behind=0)["errors"], [])
 
 
 class MaxBehindTest(Base):

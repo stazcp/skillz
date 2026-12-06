@@ -135,12 +135,13 @@ MAX_EDGES = 25
 # git here reads committed history (log, rev-list, cat-file, a diff between
 # two commits) and the list of files (ls-files); it never compares the working
 # tree or refreshes the index, and the script reads file contents itself.
-# These options and settings close the known ways a repo's own git config
-# starts a program on such commands (a file-system monitor, a pager, an
-# external diff, optional index writes). That is not a sandbox: use the
+# These options and settings turn off the ways we know of for a repo's own
+# git config to start a program on such commands (a file-system monitor, a
+# pager, an external diff, signature checks, optional index writes, fetching
+# a missing object). There may be others: this is not a sandbox, so use the
 # script on repositories you trust.
 GIT_SAFE = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.pager=cat",
-            "-c", "diff.external=", "--no-pager"]
+            "-c", "diff.external=", "-c", "log.showSignature=false", "--no-pager"]
 GIT_ENV_DROP = ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS")
 
 
@@ -148,6 +149,7 @@ def run_git(root, *args):
     """Return stdout of a git command, or None when git or the repo is missing."""
     env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP}
     env["GIT_OPTIONAL_LOCKS"] = "0"
+    env["GIT_NO_LAZY_FETCH"] = "1"
     try:
         p = subprocess.run(["git", "-C", str(root)] + GIT_SAFE + list(args),
                            capture_output=True, text=True, timeout=60, env=env,
@@ -456,7 +458,7 @@ def survey(root, docs=None):
     existing_sets = {k: v for k, v in by_folder.items() if len(v) >= 2}
 
     churn = []
-    log = run_git(root, "log", "-z", "--relative", "--since=12.months", "--name-only", "--pretty=format:",
+    log = run_git(root, "log", "--no-show-signature", "-z", "--relative", "--since=12.months", "--name-only", "--pretty=format:",
                   "-n", "2000")
     if log:
         counts = Counter(l for l in re.split(r"[\0\n]", log) if l and is_source(l) and (root / l).exists())
@@ -982,6 +984,12 @@ def sources_match(root, page, paths, digests):
     return bool(recorded) and recorded == sources_hash(root, paths, digests)
 
 
+def sources_differ(root, page, paths, digests):
+    """True only when the page recorded a hash and what it names now differs."""
+    recorded = read_sources_stamp(root, page)
+    return bool(recorded) and recorded != sources_hash(root, paths, digests)
+
+
 def check(root, docs, max_behind=None, strict=False):
     root = Path(root)
     errors, warnings, info, cannot = [], [], [], []
@@ -1115,9 +1123,15 @@ def check(root, docs, max_behind=None, strict=False):
             # of the branch the page was stamped on): unchanged content is current
             if page["behind"] != 0 and sources_match(root, doc, named_paths(refs, doc), digests):
                 page["behind"] = 0
+        if max_behind is not None and page["behind"] == 0 \
+                and sources_differ(root, doc, named_paths(refs, doc), digests):
+            page["uncommitted"] = True
         if max_behind is None:
             continue
-        if page["behind"] is None:
+        if page.get("uncommitted"):
+            errors.append((doc, 0, "uncommitted changes: what this page names differs from when it was stamped, "
+                                   "with no commit to explain it; commit, then re-check the page and stamp it"))
+        elif page["behind"] is None:
             errors.append((doc, 0, "cannot tell how many commits have touched what this page names "
                                    "(git could not count them)"))
         elif page["behind"] > max_behind:
@@ -1267,9 +1281,13 @@ def drift(root, docs, only=()):
                 if f.startswith(folder + "/"):
                     covered[folder + "/"] += 1
                     break
-        if gone or changed or covered:
+        # git sees only commits: an edit not yet committed shows up as the
+        # named files holding something other than what they held at the stamp
+        uncommitted = not (gone or changed or covered) and sources_differ(root, page, named_paths(refs, page),
+                                                                          digests)
+        if gone or changed or covered or uncommitted:
             report.append({"page": page, "basis": basis, "gone": gone, "changed": changed,
-                           "covered": covered.most_common(8)})
+                           "covered": covered.most_common(8), "uncommitted": uncommitted})
 
     result = {"docs": docs, "pages": report, "unstamped": unstamped, "cannot_tell": cannot_tell,
               "checked_pages": len(wanted) if wanted else len(pages)}
@@ -1344,6 +1362,9 @@ def print_drift(d):
             say(f"- CHANGED  {row['path']}  (line {row['lines']}): re-read, then confirm or correct")
         for folder, n in page["covered"]:
             say(f"- {n} other files changed inside {folder}: skim for anything the page should say")
+        if page.get("uncommitted"):
+            say("- uncommitted changes: what this page names differs from when it was stamped, with no commit "
+                "to explain it (an edit not yet committed, or the page now names other files); re-read it")
     section("pages with no stamp (never checked)", d["unstamped"], lambda r: r)
     if "basis" in d:
         section("new and named on no page (decide which page should name them)", d["new"],

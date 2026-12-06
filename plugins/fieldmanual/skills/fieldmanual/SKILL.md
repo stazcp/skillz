@@ -37,9 +37,9 @@ in the question, and ask before touching any of them.
 
 Use it on repositories the user trusts. The script reads committed history
 with `git` and reads file contents itself; it never has git compare the
-working tree or refresh the index, and it turns off the known ways a repo's
-own git settings start a program on the commands it runs. That is not a
-sandbox: git still reads the repo's config.
+working tree or refresh the index, and it turns off the ways we know of for
+a repo's own git settings to start a program on the commands it runs. There
+may be others: it is not a sandbox, and git still reads the repo's config.
 
 ## The rules every page keeps
 
@@ -330,8 +330,9 @@ read them, and that review is the user's to arrange.
 python3 <skill-dir>/scripts/fieldmanual.py drift [page]
 ```
 
-It reads committed history, so commit code changes before an update; edits
-not yet committed do not show. For each page it lists the paths that page
+It reads committed history. An edit not yet committed shows only as
+"uncommitted changes" on the page whose named files it touches, with no
+file named, so commit code changes before an update. For each page it lists the paths that page
 names which are gone or changed since the page's own stamp, and how many other files changed
 inside the folders it names. Since the index was checked, it also lists files
 that are new and named on no page, changed files no page covers, and changed
@@ -384,8 +385,10 @@ outside the repository. It warns on Mermaid that is likely not to render.
 A pointer it cannot check (a symbol after a folder or a pattern, a file too
 large to search) is listed as "cannot check"; `--strict` makes those
 errors. `--max-behind N` also fails when more than N commits have touched
-what a page names since the page was checked, and when it cannot tell (the
-stamped commit is missing, as in a shallow clone). A symbol is looked for
+what a page names since the page was checked, when it cannot tell (the
+stamped commit is missing, as in a shallow clone), and when what a page
+names differs from when it was stamped with no commit to explain it
+(uncommitted changes). A symbol is looked for
 as text: a name inside a string or after code on the same line still
 counts, so the checker proves a symbol is present, not that it is defined.
 
