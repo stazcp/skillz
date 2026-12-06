@@ -419,6 +419,9 @@ def survey(root):
         "tests": tests.most_common(10), "ci": ci[:10],
         "root_docs": root_docs[:20], "doc_dirs": doc_dirs.most_common(8),
         "agent_files": [f for f in AGENT_FILES if (root / f).exists()],
+        # written by someone else: the block goes in only after a yes
+        "agent_files_unmarked": [f for f in AGENT_FILES if (root / f).exists()
+                                 and BLOCK_START not in (read_text(root / f) or "")],
         "fieldmanual_docs": stamped,
         "target_taken": [] if stamped == DEFAULT_DOCS else in_target[:30],
         "existing_sets": existing_sets,
@@ -444,6 +447,8 @@ def print_survey(s):
     for folder, pages in s["existing_sets"].items():
         p(f"{folder}/ already looks like a hand-written internal doc set (ask before writing a second "
           "one beside it): " + ", ".join(pages[:10]))
+    for f in s["agent_files_unmarked"]:
+        p(f"{f} has no fieldmanual block (someone else wrote it: ask before adding the block)")
     p("\n## manifests")
     for m in s["manifests"]:
         p(f"- {m['path']}" + (f" ({m['notes']})" if m["notes"] else ""))

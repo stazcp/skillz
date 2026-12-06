@@ -797,6 +797,20 @@ class SurveyTest(Base):
         p = self.run_cli("survey", "--root", str(self.root))
         self.assertIn("already looks like a hand-written internal doc set", p.stdout)
 
+    def test_hand_written_agent_file_is_reported_and_a_marked_one_is_not(self):
+        self.project()
+        self.write("AGENTS.md", "# House rules\n\n- Run the tests before pushing.\n")
+        s = fm.survey(self.root)
+        self.assertEqual(s["agent_files_unmarked"], ["AGENTS.md"])
+        p = self.run_cli("survey", "--root", str(self.root))
+        self.assertIn("AGENTS.md has no fieldmanual block", p.stdout)
+        self.write("AGENTS.md", "# House rules\n\n" + fm.BLOCK_START + "\n## Internal docs\n"
+                   + fm.BLOCK_END + "\n")
+        self.write("CLAUDE.md", "# Notes\n")
+        s = fm.survey(self.root)
+        self.assertEqual(s["agent_files"], ["AGENTS.md", "CLAUDE.md"])
+        self.assertEqual(s["agent_files_unmarked"], ["CLAUDE.md"])
+
     def test_one_architecture_file_or_a_fieldmanual_set_is_not_a_second_set(self):
         self.project()
         self.write("ARCHITECTURE.md", "# Architecture\n")

@@ -448,7 +448,6 @@ it: what each part does, where it lives and how the parts talk.
 | `/fieldmanual update [page]` | Re-check only the pages that name code changed since they were checked |
 | `/fieldmanual check` | Run the checker and report; reads no code, edits nothing |
 | `/fieldmanual check --install` | Copy the checker into the repo so CI can run it |
-| `/fieldmanual --lens security\|data\|operations` | Add a page that reads the code through one concern |
 
 The set is an index with a "where things are handled" table, an architecture
 page with small Mermaid diagrams, an annotated folder map, a page per part
@@ -473,7 +472,8 @@ agent-ignore files list. It never writes over docs it did not write: with
 hand-written pages already in the target folder, or a hand-written set of
 the same kind anywhere else in the repo, it writes nothing, lists them and
 asks whether to keep and check yours, write beside it or replace it. In
-`AGENTS.md` it only ever touches its own marked block. It does not commit;
+`AGENTS.md` and `CLAUDE.md` it only ever touches its own marked block, and
+adds that block to a file you wrote only after asking. It does not commit;
 the pages are drafts until someone who knows the code has read them.
 
 The script is `plugins/fieldmanual/skills/fieldmanual/scripts/fieldmanual.py`

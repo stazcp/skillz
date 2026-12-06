@@ -372,7 +372,8 @@ built, an update moves it to the page that owns it.
 
 Add this to each agent instruction file at the repository root, between the
 markers, with the docs folder filled in. On a later run replace only what is
-between the markers.
+between the markers. A file that exists without the markers was written by
+someone else: add the block to it only after the user says yes.
 
 ```markdown
 <!-- fieldmanual:start -->

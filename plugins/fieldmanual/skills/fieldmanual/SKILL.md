@@ -1,7 +1,7 @@
 ---
 name: fieldmanual
 description: Give a codebase a small set of internal docs that people and coding agents can trust - how it works, an annotated folder map, architecture diagrams, the data model, how to extend it, and an AGENTS.md pointer - where every claim names the file that proves it, each page says which commit it was checked against, and a script fails CI when a named path or symbol no longer exists. Three modes - generate, update (re-check only the pages whose code changed since they were checked), check (no model reading, just the script). Use when the user says /fieldmanual, "document this codebase", "write internal docs", "architecture docs", "onboarding docs for this repo", "explain how this repo is laid out", "add architecture diagrams", "make this repo easier for agents to work in", "are our internal docs stale", or "update the internal docs". Use it too whenever someone asks whether the internal docs (docs/internal or any set this skill wrote) are still accurate, current or out of date, even when they only want a check and no edits: its checker answers that from the docs' own evidence, which reading the pages by hand does not. Not for user-facing product docs, API reference generated from code, or a README.
-argument-hint: "[<folder> | update [page] | check [--install]] [--docs DIR] [--lens security|data|operations] [--fresh]"
+argument-hint: "[<folder> | update [page] | check [--install]] [--docs DIR] [--fresh]"
 ---
 
 # Fieldmanual
@@ -28,9 +28,8 @@ python3 <skill-dir>/scripts/fieldmanual.py survey | check | drift | stamp
 | `/fieldmanual check` | Run the checker and report. Reads no code and edits nothing. |
 | `/fieldmanual check --install` | Also copy the checker into the repo so CI can run it. |
 
-`--docs DIR` puts the set somewhere other than `docs/internal/`. `--lens`
-adds a page that reads the code through one concern ([lenses.md](lenses.md)).
-`--fresh` regenerates over an existing set, after asking.
+`--docs DIR` puts the set somewhere other than `docs/internal/`. `--fresh`
+regenerates over an existing set, after asking.
 
 ## The rules every page keeps
 
@@ -111,6 +110,12 @@ writing anything:
   set beside it, or replace it. Say in the same question that an existing
   `AGENTS.md` or `CLAUDE.md` would get the pointer block. With nobody to
   answer, end with the question.
+- **An `AGENTS.md` or `CLAUDE.md` with no fieldmanual block** (the survey
+  names it): someone else wrote it, so it is theirs, like any other doc.
+  The pages can still go in the docs folder, but the pointer block goes
+  into that file only after a yes. Ask before adding it, showing the block.
+  With nobody to answer, leave the file alone and end with the block you
+  would add and the question.
 - **Other docs anywhere in the repo** (a README, a docs site, decision
   records): read them as claims to verify against the code, link to them
   where they are right, and never edit them. Where one is wrong or out of
@@ -178,8 +183,6 @@ you did not open "(inferred)". Name secrets and env variables; never quote
 their values.
 ```
 
-With `--lens`, add that lens's questions from [lenses.md](lenses.md).
-
 ### 4. Write the pages
 
 [doc-set.md](doc-set.md) has the shape of each page, the diagram rules and
@@ -206,10 +209,16 @@ For `/fieldmanual <folder>`, write only `areas/<name>.md` for that folder
 the index (create a short index if there is none). Leave the other pages
 alone. Steps 5 to 7 apply to a one-folder run exactly as to a full one.
 
-Then point agents at the set: add the block from [doc-set.md](doc-set.md) to
-each agent instruction file at the repository root (`AGENTS.md`,
-`CLAUDE.md`), between its markers, leaving everything outside the markers
-untouched. If neither file exists, create `AGENTS.md` with only the block.
+Then point agents at the set with the block from [doc-set.md](doc-set.md),
+in each agent instruction file at the repository root (`AGENTS.md`,
+`CLAUDE.md`):
+
+- **The file already has the block:** replace what is between the markers
+  and leave everything outside them untouched.
+- **The file exists without the block:** add it only once the user has said
+  yes (see [Collisions](#2-where-the-set-goes-and-collisions)). Otherwise
+  leave the file as it is and put the block in your report.
+- **Neither file exists:** create `AGENTS.md` with only the block.
 
 ### 5. Try to break it
 
@@ -263,6 +272,7 @@ Short, and no page contents:
   part and why
 - open questions, counted per page, and anything a reader could not open
 - existing docs you found wrong or out of date, with the file that shows it
+- an agent file you left without the block, with the block and the question
 - one line offering `/fieldmanual check --install` for CI
 
 Do not commit. The pages are drafts until someone who knows the code has
