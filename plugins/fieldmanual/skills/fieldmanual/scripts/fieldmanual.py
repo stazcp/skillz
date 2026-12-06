@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """fieldmanual: survey a codebase, and keep its internal docs honest.
 
-    fieldmanual.py survey [--root DIR] [--json]
-    fieldmanual.py check  [--root DIR] [--docs DIR] [--max-behind N] [--json]
+    fieldmanual.py survey [--root DIR] [--docs DIR] [--json]
+    fieldmanual.py check  [--root DIR] [--docs DIR] [--max-behind N] [--strict] [--json]
     fieldmanual.py drift  [--root DIR] [--docs DIR] [--json] [PAGE ...]
     fieldmanual.py stamp  [--root DIR] [--docs DIR] [PAGE ...]
 
@@ -16,13 +16,19 @@ survey  an inventory to plan the reading from: size, languages, manifests,
 check   every path the docs name must exist, every `path#symbol` must still
         hold that symbol, every relative link must resolve, every page must
         say which commit it was checked against, and no page may hold a
-        secret-shaped string or a value from a local env file.
-        Exit 1 on an error.
+        secret-shaped string or a value from a local env file, and nothing
+        may point outside the repository. A pointer it cannot check is
+        listed (--strict makes it an error). Exit 1 on an error.
 drift   per page, what changed in the code it names since the commit the
         page was checked against; and, since the index was checked, what is
         new that no page names.
 stamp   record the commit and date a page was checked against, in its
-        frontmatter. All pages, or only the ones named.
+        frontmatter: the pages named, or with none named every page that
+        already carries a stamp. Never through a symlink, never outside the
+        docs folder.
+
+Bad input (a docs folder outside the repo, a page that is not UTF-8) exits 2
+with one line saying why.
 
 Paths in the docs are relative to --root (default: the current directory,
 normally the repository root). Python 3.9+, standard library only. git is
@@ -124,14 +130,63 @@ MAX_EDGES = 25
 
 # ---------- small helpers ----------
 
+# Every git command here only reads. These options keep the repo's own config
+# from running a program while it does: a file-system monitor, a pager, an
+# external diff or a text conversion. Read-only commands run no hooks.
+GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "diff.external=",
+            "--no-pager"]
+GIT_ENV_DROP = ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS")
+
+
 def run_git(root, *args):
     """Return stdout of a git command, or None when git or the repo is missing."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP}
     try:
-        p = subprocess.run(["git", "-C", str(root)] + list(args),
-                           capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["git", "-C", str(root)] + GIT_SAFE + list(args),
+                           capture_output=True, text=True, timeout=60, env=env,
+                           encoding="utf-8", errors="surrogateescape")
     except (OSError, subprocess.TimeoutExpired):
         return None
     return p.stdout if p.returncode == 0 else None
+
+
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
+
+
+def esc(text):
+    """A name from the repo, safe to print on one line: control characters escaped."""
+    return CONTROL_RE.sub(lambda m: "\\x%02x" % ord(m.group(0)) if ord(m.group(0)) < 256
+                          else "\\u%04x" % ord(m.group(0)), str(text))
+
+
+def say(line=""):
+    """Print one line of a report. A leading newline is layout; any other is escaped."""
+    lead = "\n" if line.startswith("\n") else ""
+    print(lead + esc(line[len(lead):]))
+
+
+class UsageError(Exception):
+    """Bad input: reported as one line and exit code 2, never a traceback."""
+
+
+def inside(path, folder):
+    """True when path, with every link resolved, is folder or below it."""
+    try:
+        Path(path).resolve().relative_to(Path(folder).resolve())
+        return True
+    except (ValueError, OSError, RuntimeError):
+        return False
+
+
+def docs_dir(root, given):
+    """--docs as a folder relative to root. It must sit inside the repo and not be its root."""
+    root = Path(root).resolve()
+    p = Path(given)
+    target = p if p.is_absolute() else root / p
+    if not inside(target, root) or target.resolve() == root:
+        raise UsageError(f"--docs {given}: the docs folder must be a folder inside the repository "
+                         f"(not its root, and not outside it)")
+    return target.resolve().relative_to(root).as_posix()
 
 
 def list_files(root):
@@ -261,18 +316,23 @@ def manifest_notes(root, path):
             data = json.loads(text)
         except ValueError:
             return ""
+        if not isinstance(data, dict):
+            return ""
         bits = []
         if isinstance(data.get("scripts"), dict):
             bits.append("scripts: " + ", ".join(list(data["scripts"])[:12]))
         for key in ("main", "module"):
             if isinstance(data.get(key), str):
                 bits.append(f"{key}: {data[key]}")
-        if data.get("bin"):
-            b = data["bin"]
-            bits.append("bin: " + (", ".join(b.values()) if isinstance(b, dict) else str(b)))
-        if data.get("workspaces"):
-            w = data["workspaces"]
-            w = w.get("packages", []) if isinstance(w, dict) else w
+        b = data.get("bin")
+        if isinstance(b, dict) and b:
+            bits.append("bin: " + ", ".join(str(v) for v in b.values()))
+        elif isinstance(b, str) and b:
+            bits.append("bin: " + b)
+        w = data.get("workspaces")
+        if isinstance(w, dict):
+            w = w.get("packages")
+        if isinstance(w, list) and w:
             bits.append("workspaces: " + ", ".join(map(str, w)))
         return "; ".join(bits)
     if name == "pyproject.toml":
@@ -316,8 +376,10 @@ def env_names(root, files):
     return out
 
 
-def survey(root):
+def survey(root, docs=None):
     root = Path(root)
+    given_docs = docs_dir(root, docs) if docs else None
+    target = given_docs or DEFAULT_DOCS
     files = list_files(root)
     source = [f for f in files if is_source(f)]
     source_bytes = 0
@@ -371,23 +433,26 @@ def survey(root):
     docs = [f for f in files if ext_of(f) in ("md", "mdx", "rst", "adoc")]
     doc_dirs = Counter(f.split("/")[0] + "/" for f in docs if "/" in f)
     root_docs = [f for f in docs if "/" not in f]
-    stamped = find_docs_dir(root, None, quiet=True)
+    stamped = given_docs or find_docs_dir(root, None, quiet=True)
     if stamped and not read_stamp(root, f"{stamped}/README.md")[0]:
         stamped = None
-    in_target = [f for f in files if f.startswith(DEFAULT_DOCS + "/")]
+    in_target = [f for f in files if f.startswith(target + "/")]
+    # pages someone added by hand inside a set this skill wrote: never stamped
+    hand_added = [f for f in doc_files(root, stamped) if not read_stamp(root, f)[0]] if stamped else []
     # two or more pages with internal-doc names in one folder: someone already wrote a set
     by_folder = defaultdict(list)
     for f in docs:
         folder, _, name = f.rpartition("/")
-        if folder != (stamped or DEFAULT_DOCS) and not f.startswith((stamped or DEFAULT_DOCS) + "/") \
+        if folder != (stamped or target) and not f.startswith((stamped or target) + "/") \
                 and INTERNAL_DOC_RE.match(name.rsplit(".", 1)[0]):
             by_folder[folder or "."].append(f)
     existing_sets = {k: v for k, v in by_folder.items() if len(v) >= 2}
 
     churn = []
-    log = run_git(root, "log", "--relative", "--since=12.months", "--name-only", "--pretty=format:", "-n", "2000")
+    log = run_git(root, "log", "-z", "--relative", "--since=12.months", "--name-only", "--pretty=format:",
+                  "-n", "2000")
     if log:
-        counts = Counter(l for l in log.splitlines() if l and is_source(l) and (root / l).exists())
+        counts = Counter(l for l in re.split(r"[\0\n]", log) if l and is_source(l) and (root / l).exists())
         churn = [(f, n) for f, n in counts.most_common(15) if n > 1]
 
     tree = defaultdict(lambda: [0, 0])
@@ -423,7 +488,9 @@ def survey(root):
         "agent_files_unmarked": [f for f in AGENT_FILES if (root / f).exists()
                                  and BLOCK_START not in (read_text(root / f) or "")],
         "fieldmanual_docs": stamped,
-        "target_taken": [] if stamped == DEFAULT_DOCS else in_target[:30],
+        "target": target,
+        "target_taken": [] if stamped == target else in_target[:30],
+        "hand_added": hand_added[:30],
         "existing_sets": existing_sets,
         "largest": sorted(sizes.items(), key=lambda kv: -kv[1])[:12],
         "most_changed": churn,
@@ -434,15 +501,18 @@ def survey(root):
 
 
 def print_survey(s):
-    p = print
+    p = say
     p(f"# survey: {s['root']}")
     p(f"files: {s['files']} ({s['source_files']} source, {s['source_bytes'] // 1024} KB of source)")
     p(f"size class: {s['size_class']} -> {s['plan']}")
     p("languages: " + ", ".join(f"{e} {n}" for e, n in s["languages"]))
     if s["fieldmanual_docs"]:
         p(f"fieldmanual docs already here: {s['fieldmanual_docs']}/ (update them; do not start again)")
+    if s["hand_added"]:
+        p(f"{s['fieldmanual_docs']}/ also holds pages not written by this skill (never stamp, replace or "
+          "remove them without asking): " + ", ".join(s["hand_added"][:10]))
     if s["target_taken"]:
-        p(f"{DEFAULT_DOCS}/ already holds files this skill did not write (ask before touching them): "
+        p(f"{s['target']}/ already holds files this skill did not write (ask before touching them): "
           + ", ".join(s["target_taken"][:10]))
     for folder, pages in s["existing_sets"].items():
         p(f"{folder}/ already looks like a hand-written internal doc set (ask before writing a second "
@@ -510,26 +580,50 @@ LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?(?::\d+)?$")
 EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 
 
+BAD_PATH = re.compile(r"[\s=<>|{}$,;!?\"'\\^%&]|://")
+# file types a bare name with no folder is taken to be a path to, at the repo root
+ROOT_FILE_EXT = CODE_EXT | {"md", "mdx", "json", "yaml", "yml", "toml", "ini", "cfg", "txt", "lock", "xml",
+                            "gradle", "mk", "dockerfile"}
+
+
 def parse_span(text):
-    """Split a code span into (path, symbol), or None when it cannot be a path."""
-    text = text.strip().rstrip(".,:;")
+    """Split a code span into (path, symbol), or None when it cannot be a path.
+
+    `path#symbol` is a pointer whenever the part before `#` reads as a path;
+    the symbol may be an identifier, `Class.method`, a call such as `run()`
+    (the parentheses are dropped) or a route such as `POST /loans`, which is
+    looked for as written.
+    """
+    text = text.strip()
+    if "#" in text and not text.startswith("#") and "://" not in text:
+        path, _, symbol = text.partition("#")
+        path = LINE_SUFFIX.sub("", path.strip())
+        if path.startswith("./"):
+            path = path[2:]
+        symbol = symbol.strip().rstrip(".,;")
+        if symbol.endswith("()"):
+            symbol = symbol[:-2].rstrip()
+        if path and symbol and not BAD_PATH.search(path):
+            return path, symbol
+        return None
+    text = text.rstrip(".,:;")
     if text.startswith("./"):
         text = text[2:]
-    if not text or SKIP_SPAN.search(text) or text.startswith(".."):
+    if not text or SKIP_SPAN.search(text):
         return None
     if re.search(r"[()\[\]]", text) and "/" not in text:
         return None  # a call or an index, not a route folder like app/(shop)/[id]/
-    path, _, symbol = text.partition("#")
-    path = LINE_SUFFIX.sub("", path)
-    if not path or path.startswith("#"):
+    path = LINE_SUFFIX.sub("", text)
+    if not path or path in (".", ".."):
         return None
-    return path, symbol or None
+    return path, None
 
 
 def looks_like_path(path, root_entries):
     """True when a span that does not exist was still clearly meant as a path."""
     if "/" not in path:
-        return False
+        # a bare name: a manifest, or a file type that lives at a repo root
+        return path in MANIFESTS or ext_of(path) in ROOT_FILE_EXT
     first = path.split("/", 1)[0]
     if first in SKIP_DIRS:
         return False
@@ -603,7 +697,7 @@ def parse_stamp(text):
 def find_docs_dir(root, given, quiet=False):
     root = Path(root)
     if given:
-        return Path(given).as_posix().rstrip("/")
+        return docs_dir(root, given)
     if (root / DEFAULT_DOCS / "README.md").exists():
         return DEFAULT_DOCS
     for f in list_files(root):
@@ -617,11 +711,30 @@ def read_stamp(root, page):
     return parse_stamp((read_text(Path(root) / page, 400_000) or "")[:4000])
 
 
+HEAD_RE = re.compile(r"(?m)^checked_head:[ \t]*[\"']?([0-9a-f]{7,40})[\"']?[ \t]*$")
+
+
+def read_head_stamp(root, page):
+    """The branch HEAD a page was stamped at, when that differs from checked_commit."""
+    m = FRONT_RE.match((read_text(Path(root) / page, 400_000) or "")[:4000])
+    h = HEAD_RE.search(m.group(1)) if m else None
+    return h.group(1) if h else None
+
+
 def doc_files(root, docs):
-    base = Path(root) / docs
-    if not base.is_dir():
+    """The Markdown pages of a doc set. Symlinked pages and folders are never followed."""
+    root = Path(root)
+    base = root / docs
+    if base.is_symlink() or not base.is_dir() or not inside(base, root):
         return []
-    return sorted(p.relative_to(root).as_posix() for p in base.rglob("*.md"))
+    found = []
+    for dirpath, dirnames, filenames in os.walk(base):  # does not descend into linked folders
+        dirnames[:] = sorted(d for d in dirnames if not (Path(dirpath) / d).is_symlink())
+        for name in filenames:
+            path = Path(dirpath) / name
+            if name.endswith(".md") and not path.is_symlink() and path.is_file():
+                found.append(path.relative_to(root).as_posix())
+    return sorted(found)
 
 
 def collect(root, docs):
@@ -653,17 +766,56 @@ def collect(root, docs):
 
 
 def resolve(root, ref):
-    """(exists, target Path) for a ref. Links resolve from the doc's own folder."""
+    """(exists, target Path) for a ref. Links resolve from the doc's own folder.
+
+    exists is None when the target is outside the repository (a `..` too
+    many, or a link that leads out): such a target is never read.
+    """
     root = Path(root)
     if ref.kind == "link":
         base = (root / ref.doc).parent
         target = (base / ref.path) if not ref.path.startswith("/") else root / ref.path.lstrip("/")
-        return target.exists(), target
-    if "*" in ref.path:
-        hit = any(True for _ in root.glob(ref.path))
-        return hit, root / ref.path
-    target = root / ref.path
+    else:
+        target = root / ref.path
+    if not inside(os.path.normpath(target), root) or (target.exists() and not inside(target, root)):
+        return None, target
+    if ref.kind != "link" and "*" in ref.path:
+        hit = any(inside(p, root) for p in root.glob(ref.path)) if ".." not in ref.path.split("/") else False
+        return hit, target
     return target.exists(), target
+
+
+COMMENT_LINE = re.compile(r"^\s*(//|/\*|\*|--|;|%|<!--|#(?!\s*(define|undef|if|ifdef|ifndef|elif|else|endif|"
+                          r"include|import|pragma)\b))")
+
+
+def heading_slugs(text):
+    """GitHub-style anchors for a Markdown file's headings."""
+    slugs = set()
+    for line in text.splitlines():
+        m = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+        if m:
+            slug = re.sub(r"[^\w\- ]", "", m.group(1).lower()).replace(" ", "-")
+            slugs.add(slug)
+    return slugs
+
+
+def symbol_found(body, symbol, markdown=False):
+    """Whether a file holds a symbol, as far as text can tell.
+
+    An identifier must appear on a line that is not a comment line, as a
+    whole word; `Class.method` needs both parts. A symbol holding a space or
+    a slash (a route, `POST /loans`) is looked for as written, comments
+    included. In Markdown the symbol is a heading anchor. Limits: a name in
+    a string or a trailing comment still counts.
+    """
+    if markdown:
+        return symbol.lower() in heading_slugs(body)
+    if re.search(r"[\s/]", symbol):
+        return symbol in body
+    code = "\n".join(l for l in body.splitlines() if not COMMENT_LINE.match(l))
+    parts = symbol.split(".") if re.fullmatch(r"[\w$]+(\.[\w$]+)+", symbol) else [symbol]
+    return all(re.search(r"(?<![A-Za-z0-9_$])" + re.escape(p) + r"(?![A-Za-z0-9_$])", code) for p in parts)
 
 
 # ---------- check ----------
@@ -709,13 +861,13 @@ def lint_mermaid(start, lines):
     return notes
 
 
-def check(root, docs, max_behind=None):
+def check(root, docs, max_behind=None, strict=False):
     root = Path(root)
-    errors, warnings, info = [], [], []
+    errors, warnings, info, cannot = [], [], [], []
     base = root / docs
     if not base.is_dir():
         errors.append((docs, 0, "docs folder not found"))
-        return {"errors": errors, "warnings": warnings, "info": info, "checked": 0}
+        return {"errors": errors, "warnings": warnings, "info": info, "checked": 0, "cannot_check": cannot}
     for name in REQUIRED_DOCS:
         if not (base / name).exists():
             errors.append((f"{docs}/{name}", 0, "expected doc is missing"))
@@ -729,6 +881,10 @@ def check(root, docs, max_behind=None):
         planned = ref.doc.rsplit("/", 1)[-1] == "planned.md"
         exists, target = resolve(root, ref)
         where = (ref.doc, ref.line)
+        if exists is None:
+            checked += 1
+            errors.append((*where, f"points outside the repository ({ref.raw})"))
+            continue
         if ref.kind == "link":
             checked += 1
             if not exists:
@@ -738,16 +894,28 @@ def check(root, docs, max_behind=None):
             grounded_lines.add(where)
         if exists:
             checked += 1
-            if ref.symbol and target.is_file() and target.suffix.lower() not in (".md", ".mdx"):
+            if not ref.symbol:
+                continue
+            why = None
+            if "*" in ref.path:
+                why = "a symbol after a pattern names no one file"
+            elif not target.is_file():
+                why = "a symbol needs a file, not a folder"
+            else:
                 if target not in file_cache:
                     file_cache[target] = read_text(target)
                 body = file_cache[target]
-                if body is not None and not re.search(
-                        r"(?<![A-Za-z0-9_])" + re.escape(ref.symbol) + r"(?![A-Za-z0-9_])", body):
+                if body is None:
+                    why = "the file is too large or unreadable to search"
+                elif not symbol_found(body, ref.symbol, target.suffix.lower() in (".md", ".mdx")):
                     errors.append((*where, f"`{ref.path}` no longer contains `{ref.symbol}`"))
+            if why:
+                cannot.append((*where, f"cannot check `{ref.raw}`: {why}"))
         elif not planned and looks_like_path(ref.path, root_entries):
             checked += 1
             errors.append((*where, f"missing path `{ref.path}`"))
+    if strict:
+        errors += cannot
 
     for doc, text in texts.items():
         for i, line in enumerate(text.splitlines(), 1):
@@ -795,63 +963,90 @@ def check(root, docs, max_behind=None):
         if not in_git or sha == "none":
             continue
         if run_git(root, "cat-file", "-e", sha + "^{commit}") is None:
-            warnings.append((doc, 0, f"checked_commit {sha[:10]} is not in this clone (squashed away, or a "
-                                     "shallow clone); drift falls back to the date"))
+            msg = (f"checked_commit {sha[:10]} is not in this clone (squashed away, or a shallow clone); "
+                   "drift cannot tell what changed since")
+            if max_behind is not None:
+                errors.append((doc, 0, msg + "; cannot tell how far behind it is (fetch full history)"))
+            else:
+                warnings.append((doc, 0, msg))
             continue
+        # a stamp made on a branch records where the branch left the default
+        # branch, and the branch's HEAD then: count from that HEAD while it is
+        # still in this history, so a fresh stamp is never behind
+        since = sha
+        head_then = read_head_stamp(root, doc)
+        if head_then and run_git(root, "merge-base", "--is-ancestor", head_then, "HEAD") is not None:
+            since = head_then
         specs = [":(literal)" + p for p in sorted(named.get(doc, ()))[:300]]
         if specs:
-            n = run_git(root, "rev-list", "--count", f"{sha}..HEAD", "--", *specs)
+            n = run_git(root, "rev-list", "--count", f"{since}..HEAD", "--", *specs)
             page["behind"] = int(n.strip()) if n and n.strip().isdigit() else None
         else:
             page["behind"] = 0
-        if max_behind is not None and (page["behind"] or 0) > max_behind:
+        if max_behind is None:
+            continue
+        if page["behind"] is None:
+            errors.append((doc, 0, "cannot tell how many commits have touched what this page names "
+                                   "(git could not count them)"))
+        elif page["behind"] > max_behind:
             errors.append((doc, 0, f"{page['behind']} commits have touched what this page names since it "
                                    f"was checked (limit {max_behind}); run the update"))
     return {"errors": errors, "warnings": warnings, "info": info, "checked": checked,
-            "pages": pages, "docs": docs}
+            "pages": pages, "docs": docs, "cannot_check": cannot}
 
 
 def print_check(r):
-    for level, rows in (("ERROR", r["errors"]), ("WARN ", r["warnings"])):
+    errs = set(r["errors"])
+    for level, rows in (("ERROR", r["errors"]), ("WARN ", r["warnings"]),
+                        ("CANNOT", [c for c in r.get("cannot_check", []) if c not in errs])):
         for doc, line, msg in rows:
-            print(f"{level} {doc}{':' + str(line) if line else ''}  {msg}")
+            say(f"{level} {doc}{':' + str(line) if line else ''}  {msg}")
     for line in r["info"]:
-        print(f"info  {line}")
+        say(f"info  {line}")
     stale = [p for p in r.get("pages", []) if p.get("behind")]
     age = ""
     if stale:
         worst = max(stale, key=lambda p: p["behind"])
         age = (f"; {len(stale)} pages name code changed since they were checked, most: "
                f"{worst['page']} ({worst['behind']} commits since {worst['date']})")
-    print(f"fieldmanual check: {len(r['errors'])} errors, {len(r['warnings'])} warnings, "
-          f"{r['checked']} paths and links checked in {len(r.get('pages', []))} pages{age}")
+    cannot = len(r.get("cannot_check", []))
+    say(f"fieldmanual check: {len(r['errors'])} errors, {len(r['warnings'])} warnings, "
+        f"{r['checked']} paths and links checked in {len(r.get('pages', []))} pages{age}"
+        + (f"; {cannot} pointers it cannot check (--strict makes them errors)" if cannot else ""))
 
 
 # ---------- drift ----------
 
-def changes_since(root, sha, date):
-    """({path: status}, basis) for the working tree against a stamp."""
+def changes_since(root, sha):
+    """({path: status}, basis) for the working tree against a stamped commit.
+
+    None when that commit is not in this clone: a date is no stand-in, since a
+    commit merged later can carry an earlier date, so the caller says it
+    cannot tell.
+    """
+    if sha in (None, "none") or run_git(root, "cat-file", "-e", sha + "^{commit}") is None:
+        return None, None
+    out = run_git(root, "diff", "-z", "--no-ext-diff", "--no-textconv", "--relative", "--name-status", "-M", sha)
+    if out is None:
+        return None, None
     changes = {}
-    have = sha not in (None, "none") and run_git(root, "cat-file", "-e", sha + "^{commit}") is not None
-    if have:
-        basis = f"commit {sha[:10]}"
-        out = run_git(root, "diff", "--relative", "--name-status", "-M", sha) or ""
-        for line in out.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 3 and parts[0].startswith("R"):
-                changes[parts[1]] = "D"
-                changes[parts[2]] = "A"
-            elif len(parts) >= 2:
-                changes[parts[1]] = parts[0][0]
-    else:
-        basis = f"date {date} (its commit is not in this clone)"
-        out = run_git(root, "log", "--relative", f"--since={date} 00:00", "--name-only", "--pretty=format:") or ""
-        for f in set(l for l in out.splitlines() if l):
-            changes[f] = "M" if (Path(root) / f).exists() else "D"
-    for f in (run_git(root, "ls-files", "-o", "--exclude-standard") or "").splitlines():
+    tokens = out.split("\0")
+    i = 0
+    while i < len(tokens) and tokens[i]:
+        status = tokens[i]
+        if status[:1] in ("R", "C") and i + 2 < len(tokens):
+            if status[0] == "R":
+                changes[tokens[i + 1]] = "D"
+            changes[tokens[i + 2]] = "A"
+            i += 3
+        else:
+            if i + 1 < len(tokens):
+                changes[tokens[i + 1]] = status[0]
+            i += 2
+    for f in (run_git(root, "ls-files", "-z", "-o", "--exclude-standard") or "").split("\0"):
         if f:
             changes.setdefault(f, "A")
-    return changes, basis
+    return changes, f"commit {sha[:10]}"
 
 
 def drift(root, docs, only=()):
@@ -886,21 +1081,22 @@ def drift(root, docs, only=()):
     cache = {}
 
     def since(page):
-        sha, date = read_stamp(root, page)
+        """(changes, basis), or (None, "unstamped") / (None, "unknown")."""
+        sha, _ = read_stamp(root, page)
         if not sha:
-            return None, None
-        if (sha, date) not in cache:
-            changes, basis = changes_since(root, sha, date)
-            cache[(sha, date)] = (relevant(changes), basis)
-        return cache[(sha, date)]
+            return None, "unstamped"
+        if sha not in cache:
+            changes, basis = changes_since(root, sha)
+            cache[sha] = (relevant(changes), basis) if changes is not None else (None, "unknown")
+        return cache[sha]
 
-    report, unstamped = [], []
+    report, unstamped, cannot_tell = [], [], []
     for page in pages:
         if wanted and page not in wanted:
             continue
         changes, basis = since(page)
         if changes is None:
-            unstamped.append(page)
+            (unstamped if basis == "unstamped" else cannot_tell).append(page)
             continue
         names = by_page.get(page, {})
         gone, changed, covered = [], [], Counter()
@@ -925,12 +1121,13 @@ def drift(root, docs, only=()):
             report.append({"page": page, "basis": basis, "gone": gone, "changed": changed,
                            "covered": covered.most_common(8)})
 
-    result = {"docs": docs, "pages": report, "unstamped": unstamped,
+    result = {"docs": docs, "pages": report, "unstamped": unstamped, "cannot_tell": cannot_tell,
               "checked_pages": len(wanted) if wanted else len(pages)}
     if not wanted:
         changes, basis = since(index)
         if changes is None:
-            result["error"] = f"{index} has no stamp; run a fresh generation, or stamp it once it is checked"
+            if basis == "unstamped":
+                result["error"] = f"{index} has no stamp; run a fresh generation, or stamp it once it is checked"
             return result
 
         def covered_by(f):
@@ -965,34 +1162,38 @@ def drift(root, docs, only=()):
 
 def print_drift(d):
     if d.get("error"):
-        print("fieldmanual drift: " + d["error"])
+        say("fieldmanual drift: " + d["error"])
         return
 
     def section(title, rows, fmt, n=40, level="##"):
         if not rows:
             return
-        print(f"\n{level} {title}")
+        say(f"\n{level} {title}")
         shown, more = clip(rows, n)
         for row in shown:
-            print("- " + fmt(row))
+            say("- " + fmt(row))
         if more:
-            print(f"- ... and {more} more")
+            say(f"- ... and {more} more")
 
     if "basis" in d:
-        print(f"# drift: {d['changed']} files changed since the index was checked ({d['basis']}); "
+        say(f"# drift: {d['changed']} files changed since the index was checked ({d['basis']}); "
               f"{d['source_changed']} are source, about {d['share']}% of it")
         if d["regenerate"]:
-            print("more than half the source changed: a fresh generation is cheaper than an update; ask first")
-    if not d["pages"]:
-        print(f"\nno page names code that changed since it was checked ({d['checked_pages']} pages)")
+            say("more than half the source changed: a fresh generation is cheaper than an update; ask first")
+    if d.get("cannot_tell"):
+        say("\n## cannot tell (the stamped commit is not in this clone: squashed away, or a shallow clone)")
+        for page in d["cannot_tell"]:
+            say(f"- {page}: fetch full history, or re-read the page and stamp it again")
+    if not d["pages"] and not d.get("cannot_tell"):
+        say(f"\nno page names code that changed since it was checked ({d['checked_pages']} pages)")
     for page in d["pages"]:
-        print(f"\n## {page['page']} (since {page['basis']})")
+        say(f"\n## {page['page']} (since {page['basis']})")
         for row in page["gone"]:
-            print(f"- GONE     {row['path']}  (line {row['lines']}): fix the line")
+            say(f"- GONE     {row['path']}  (line {row['lines']}): fix the line")
         for row in page["changed"]:
-            print(f"- CHANGED  {row['path']}  (line {row['lines']}): re-read, then confirm or correct")
+            say(f"- CHANGED  {row['path']}  (line {row['lines']}): re-read, then confirm or correct")
         for folder, n in page["covered"]:
-            print(f"- {n} other files changed inside {folder}: skim for anything the page should say")
+            say(f"- {n} other files changed inside {folder}: skim for anything the page should say")
     section("pages with no stamp (never checked)", d["unstamped"], lambda r: r)
     if "basis" in d:
         section("new and named on no page (decide which page should name them)", d["new"],
@@ -1023,24 +1224,61 @@ def stamp_commit(root):
 
 
 def stamp(root, docs, only=()):
-    root = Path(root)
+    """Record the commit a page was checked against, in its frontmatter.
+
+    With no pages named, only the pages that already carry a stamp (pages
+    this skill wrote) are re-stamped; any other page is listed and left as
+    it is. Named pages are stamped whether or not they carry one. Pages are
+    all read and checked before any is written, and nothing is written
+    through a symlink or outside the docs folder.
+    """
+    root = Path(root).resolve()
+    docs = docs_dir(root, docs)
+    base = root / docs
     pages = doc_files(root, docs)
+    skipped = []
     if only:
         wanted = {o if o.startswith(docs + "/") else f"{docs}/{o}" for o in only}
         missing = sorted(wanted - set(pages))
         if missing:
-            print("fieldmanual stamp: no such page: " + ", ".join(missing), file=sys.stderr)
+            print("fieldmanual stamp: no such page (or a symlink, which is never followed): "
+                  + ", ".join(esc(m) for m in missing), file=sys.stderr)
             return 1
         pages = [p for p in pages if p in wanted]
+    else:
+        ours = [p for p in pages if read_stamp(root, p)[0]]
+        skipped = [p for p in pages if p not in ours]
+        pages = ours
     if not pages:
-        print(f"fieldmanual stamp: no pages under {docs}/", file=sys.stderr)
+        print(f"fieldmanual stamp: no stamped pages under {docs}/ to re-stamp; name the pages you wrote "
+              "(stamp README.md architecture.md ...)", file=sys.stderr)
         return 1
+
+    texts, bad = {}, []
+    for page in pages:
+        path = root / page
+        try:
+            if path.is_symlink() or not inside(path, base):
+                raise OSError("not a page inside the docs folder")
+            texts[page] = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            bad.append(f"{page} (not UTF-8 text)")
+        except OSError as e:
+            bad.append(f"{page} ({e.strerror or e})")
+    if bad:
+        print("fieldmanual stamp: wrote nothing; cannot stamp " + ", ".join(esc(b) for b in bad),
+              file=sys.stderr)
+        return 2
+
     commit = stamp_commit(root)
+    head = (run_git(root, "rev-parse", "HEAD") or "").strip()
     lines = [f"checked_commit: {commit}", f"checked_date: {datetime.date.today().isoformat()}"]
+    if commit != "none" and head and commit != head:
+        lines.append(f"checked_head: {head}")
     refused = []
     for page in pages:
         path = root / page
-        text = path.read_text(encoding="utf-8")
+        text = texts[page]
         m = FRONT_RE.match(text)
         if m:
             new = {l.split(":", 1)[0]: l for l in lines}
@@ -1049,33 +1287,37 @@ def stamp(root, docs, only=()):
                 key = l.split(":", 1)[0]
                 if key in new:
                     l = new.pop(key)
-                elif re.match(r"checked_(commit|date):", l):
-                    continue  # a second copy of a key already replaced
+                elif re.match(r"checked_(commit|date|head):", l):
+                    continue  # a second copy of a key already replaced, or a stale head
                 body.append(l)
             text = "---\n" + "\n".join(list(new.values()) + body) + "\n---\n" + text[m.end():]
         else:
             text = "---\n" + "\n".join(lines) + "\n---\n\n" + text.lstrip("\n")
+        if path.is_symlink() or not inside(path, base):
+            refused.append(page)
+            continue
         try:
             path.write_text(text, encoding="utf-8")
         except OSError as e:
             refused.append(page)
-            print(f"fieldmanual stamp: could not write {page}: {e.strerror or e}", file=sys.stderr)
-    head = (run_git(root, "rev-parse", "HEAD") or "").strip()
+            print(f"fieldmanual stamp: could not write {esc(page)}: {e.strerror or e}", file=sys.stderr)
     note = ""
     if commit != "none" and head and commit != head:
         note = f" (where this branch left the default branch; HEAD is {head[:10]})"
     dirty = run_git(root, "status", "--porcelain", "--", ".", f":(exclude){docs}")
     if dirty and dirty.strip():
         note += "; the working tree has uncommitted code changes the stamp does not cover"
+    if skipped:
+        say("not ours, skipped: " + ", ".join(skipped) + " (no stamp; name a page to stamp it)")
     if refused:
         # a sandbox that lets the shell read the repo but not write to it: the
         # values are still the script's, so the pages can take them by hand
-        print(f"stamped {len(pages) - len(refused)} of {len(pages)} pages under {docs}/ at {commit[:10]}{note}")
-        print("could not write " + ", ".join(refused) + ". Add these two lines, exactly, to the "
-              "frontmatter of each (replacing any checked_commit / checked_date already there):\n")
-        print("\n".join(lines) + "\n")
+        say(f"stamped {len(pages) - len(refused)} of {len(pages)} pages under {docs}/ at {commit[:10]}{note}")
+        say("could not write " + ", ".join(refused) + f". Add these {len(lines)} lines, exactly, to the "
+            "frontmatter of each (replacing any checked_ lines already there):")
+        print("\n" + "\n".join(lines) + "\n")
         return 3
-    print(f"stamped {len(pages)} pages under {docs}/ at {commit[:10]}{note}")
+    say(f"stamped {len(pages)} pages under {docs}/ at {commit[:10]}{note}")
     return 0
 
 
@@ -1090,44 +1332,54 @@ def main(argv=None):
     for name in ("survey", "check", "drift", "stamp"):
         sp = sub.add_parser(name)
         sp.add_argument("--root", default=".", help="the folder doc paths are relative to (default: here)")
-        if name != "survey":
-            sp.add_argument("--docs", default=None,
-                            help=f"docs folder (default: {DEFAULT_DOCS}, or wherever a stamped README.md is)")
+        sp.add_argument("--docs", default=None,
+                        help=f"docs folder inside the repo (default: {DEFAULT_DOCS}, or wherever a stamped "
+                             "README.md is)")
         if name != "stamp":
             sp.add_argument("--json", action="store_true")
         if name == "check":
             sp.add_argument("--max-behind", type=int, default=None,
-                            help="fail when more than N commits have touched what a page names since it was checked")
+                            help="fail when more than N commits have touched what a page names since it was "
+                                 "checked, or when that cannot be told")
+            sp.add_argument("--strict", action="store_true",
+                            help="fail on a pointer the checker cannot check, too")
         if name in ("drift", "stamp"):
             sp.add_argument("pages", nargs="*", help="only these pages (paths inside the docs folder)")
     args = ap.parse_args(argv)
     root = Path(args.root).resolve()
     if not root.is_dir():
-        print(f"fieldmanual: {args.root} is not a directory", file=sys.stderr)
+        print(f"fieldmanual: {esc(args.root)} is not a directory", file=sys.stderr)
         return 2
-    if args.cmd == "survey":
-        result = survey(root)
+    try:
+        if args.cmd == "survey":
+            result = survey(root, args.docs)
+            if args.json:
+                print(json.dumps(result, indent=1))
+            else:
+                print_survey(result)
+            return 0
+        docs = find_docs_dir(root, args.docs)
+        if args.cmd == "stamp":
+            return stamp(root, docs, args.pages)
+        if args.cmd == "check":
+            result = check(root, docs, args.max_behind, args.strict)
+            if args.json:
+                print(json.dumps(result, indent=1))
+            else:
+                print_check(result)
+            return 1 if result["errors"] else 0
+        result = drift(root, docs, args.pages)
         if args.json:
             print(json.dumps(result, indent=1))
         else:
-            print_survey(result)
-        return 0
-    docs = find_docs_dir(root, args.docs)
-    if args.cmd == "stamp":
-        return stamp(root, docs, args.pages)
-    if args.cmd == "check":
-        result = check(root, docs, args.max_behind)
-        if args.json:
-            print(json.dumps(result, indent=1))
-        else:
-            print_check(result)
-        return 1 if result["errors"] else 0
-    result = drift(root, docs, args.pages)
-    if args.json:
-        print(json.dumps(result, indent=1))
-    else:
-        print_drift(result)
-    return 2 if result.get("error") else 0
+            print_drift(result)
+        return 2 if result.get("error") else 0
+    except UsageError as e:
+        print(f"fieldmanual {args.cmd}: {esc(e)}", file=sys.stderr)
+        return 2
+    except (OSError, UnicodeError) as e:
+        print(f"fieldmanual {args.cmd}: {esc(e)}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

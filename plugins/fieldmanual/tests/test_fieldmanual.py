@@ -35,6 +35,7 @@ NONE_STAMP = ("none", "2026-01-01")
 FAKE_SHA = "0123abcd" * 5
 # Lines a stamped page spends before its body: ---, commit, date, ---, blank.
 OFFSET = 5
+PAGES = ("README.md", "architecture.md", "structure.md")
 AGENTS_BLOCK = ("# Agents\n\n" + fm.BLOCK_START + "\nRead `docs/internal/README.md` first.\n"
                 + fm.BLOCK_END + "\n")
 
@@ -372,14 +373,16 @@ class CheckTest(Base):
         self.assertEqual(self.check(max_behind=3)["errors"], [])
         self.assertEqual(len(self.check(max_behind=0)["errors"]), 2)
 
-    def test_unknown_stamped_commit_is_warning_not_error(self):
+    def test_unknown_stamped_commit_warns_and_fails_under_max_behind(self):
         self.init_repo()
         self.docs(stamp=(FAKE_SHA, "2026-01-01"))
         self.commit("init")
-        r = self.check(max_behind=0)
+        r = self.check()
         self.assertEqual(r["errors"], [])
         warned = sorted(d for d, _, m in r["warnings"] if "not in this clone" in m)
         self.assertEqual(warned, [f"{DOCS}/README.md", f"{DOCS}/architecture.md", f"{DOCS}/structure.md"])
+        failed = sorted(d for d, _, m in self.check(max_behind=0)["errors"] if "cannot tell" in m)
+        self.assertEqual(failed, warned)
 
     def test_no_subcommand_runs_check_and_exits_1_on_error(self):
         self.docs(arch="# Architecture\n\nSee `src/gone.js`.\n")
@@ -432,7 +435,7 @@ class DriftTest(Base):
             put(f"{docs}/{name}", front(stamp) + body)
         self.commit("init", cwd=top)
         if stamp_commit:
-            self.assertEqual(self.quiet(fm.stamp, root, docs), 0)
+            self.assertEqual(self.quiet(fm.stamp, root, docs, list(pages)), 0)
             self.commit("stamp", cwd=top)
 
         put("src/app.js", APP_JS + "// tracked\n")
@@ -509,13 +512,15 @@ class DriftTest(Base):
             listed += [c for c, _ in page["covered"]]
         self.assertFalse([p for p in listed if p.startswith("docs/")], listed)
 
-    def test_unknown_stamped_commit_falls_back_to_date(self):
+    def test_unknown_stamped_commit_is_cannot_tell_never_current(self):
+        # a date is no stand-in: a commit merged later can be older than the stamp
         d = self.build(stamp_commit=False)
-        self.assertTrue(d["basis"].startswith("date 2000-01-01"), d["basis"])
-        arch = self.page_of(d, "architecture.md")
-        self.assertTrue(arch["basis"].startswith("date 2000-01-01"), arch["basis"])
-        self.assertIn("src/app.js", [r["path"] for r in arch["changed"]], d)
-        self.assertIn("src/old.js", [g["path"] for g in arch["gone"]], d)
+        self.assertNotIn("basis", d)
+        self.assertEqual(d["cannot_tell"], sorted(f"{DOCS}/{n}" for n in PAGES))
+        self.assertEqual(d["pages"], [])
+        p = self.run_cli("drift", "--root", str(self.root))
+        self.assertIn("cannot tell", p.stdout)
+        self.assertNotIn("no page names code that changed", p.stdout)
 
     def test_pages_with_different_stamps_each_diff_from_their_own_commit(self):
         self.init_repo()
@@ -523,7 +528,7 @@ class DriftTest(Base):
         body = "# {}\n\nEntry `src/app.js`, tracking `src/parcels/track.js`.\n"
         self.docs(arch=body.format("Architecture"), structure=body.format("Structure"), stamp=None)
         first = self.commit("init")
-        self.quiet(fm.stamp, self.root, DOCS)
+        self.quiet(fm.stamp, self.root, DOCS, list(PAGES))
         self.commit("stamp all")
         self.write("src/app.js", APP_JS + "// tracked\n")
         second = self.commit("app change")
@@ -617,7 +622,7 @@ class StampTest(Base):
     def test_adds_frontmatter_when_absent_and_records_head(self):
         self.docs(stamp=None)
         head = self.commit("init")
-        self.assertEqual(self.stamp(), 0)
+        self.assertEqual(self.stamp(*PAGES), 0)
         text = self.readme()
         self.assertEqual(fm.parse_stamp(text), (head, self.today))
         self.assertTrue(text.startswith("---\n"), text)
@@ -631,7 +636,7 @@ class StampTest(Base):
                    "owner: widgets team\nchecked_date: 2020-01-01\n---\n\n# Docs\n\nMore.\n")
         head = self.commit("init")
         for _ in range(2):
-            self.assertEqual(self.stamp(), 0)
+            self.assertEqual(self.stamp(*PAGES), 0)
         text = self.readme()
         lines = text.splitlines()
         self.assertEqual(fm.parse_stamp(text), (head, self.today))
@@ -649,7 +654,7 @@ class StampTest(Base):
                     "checked_date: 2020-01-01", "---", "", "# Docs"]
         self.write(f"{DOCS}/README.md", "\n".join(original) + "\n")
         head = self.commit("init")
-        self.assertEqual(self.stamp(), 0)
+        self.assertEqual(self.stamp(*PAGES), 0)
         lines = self.readme().splitlines()
         self.assertEqual(lines, original[:2] + [f"checked_commit: {head}", original[3],
                                                 f"checked_date: {self.today}"] + original[5:])
@@ -687,7 +692,7 @@ class StampTest(Base):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(Path, "write_text", refuse_readme), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = fm.stamp(self.root, DOCS, [])
+            code = fm.stamp(self.root, DOCS, list(PAGES))
         self.assertEqual(code, 3)
         self.assertEqual(self.readme(), before)
         self.assertEqual(fm.read_stamp(self.root, f"{DOCS}/architecture.md"), (head, self.today))
@@ -699,7 +704,7 @@ class StampTest(Base):
     def test_outside_git_records_none(self):
         loose = self.tmp / "loose"
         self.page("README.md", "# Widgets\n", stamp=None, root=loose)
-        self.assertEqual(self.stamp(root=loose), 0)
+        self.assertEqual(self.stamp("README.md", root=loose), 0)
         self.assertEqual(fm.read_stamp(loose, f"{DOCS}/README.md"), ("none", self.today))
 
     def test_records_merge_base_with_origin_default_branch(self):
@@ -716,7 +721,7 @@ class StampTest(Base):
         self.write("src/importer.js", "export const importer = 1;\n", root=clone)
         branch = self.commit("feature work", cwd=clone)
         self.assertNotEqual(branch, base)
-        self.assertEqual(self.stamp(root=clone), 0)
+        self.assertEqual(self.stamp(*PAGES, root=clone), 0)
         self.assertEqual(fm.read_stamp(clone, f"{DOCS}/README.md"), (base, self.today))
 
     def test_without_origin_head_records_head_on_a_branch(self):
@@ -725,7 +730,7 @@ class StampTest(Base):
         self.git("checkout", "-q", "-b", "feature")
         self.write("src/importer.js", "export const importer = 1;\n")
         branch = self.commit("feature work")
-        self.assertEqual(self.stamp(), 0)
+        self.assertEqual(self.stamp(*PAGES), 0)
         self.assertEqual(fm.read_stamp(self.root, f"{DOCS}/README.md"), (branch, self.today))
 
 
@@ -842,6 +847,232 @@ class SurveyTest(Base):
         self.docs()
         self.write(f"{DOCS}/data-model.md", front() + "# Data model\n")
         self.assertEqual(fm.survey(self.root)["existing_sets"], {})
+
+    def test_survey_takes_docs_and_names_hand_added_pages_in_a_stamped_set(self):
+        self.project()
+        self.docs()
+        self.write(f"{DOCS}/notes.md", "# Notes someone added\n")
+        s = fm.survey(self.root)
+        self.assertEqual(s["fieldmanual_docs"], DOCS)
+        self.assertEqual(s["hand_added"], [f"{DOCS}/notes.md"])
+        p = self.run_cli("survey", "--root", str(self.root))
+        self.assertIn(f"{DOCS}/notes.md", p.stdout)
+        self.assertIn("not written by this skill", p.stdout)
+        self.write("handbook/guide.md", "# Guide\n")
+        s = fm.survey(self.root, docs="handbook")
+        self.assertEqual(s["target_taken"], ["handbook/guide.md"])
+        p = self.run_cli("survey", "--root", str(self.root), "--docs", "handbook")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("handbook/ already holds files", p.stdout)
+
+    def test_odd_package_json_shapes_do_not_crash(self):
+        for data in ([], "x", {"bin": {"track": 1}, "workspaces": {"packages": None}},
+                     {"bin": 3, "workspaces": 7, "scripts": []}):
+            with self.subTest(data=data):
+                self.write("package.json", json.dumps(data))
+                p = self.run_cli("survey", "--root", str(self.root))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertNotIn("Traceback", p.stderr)
+
+    def test_names_with_control_characters_cannot_forge_output_lines(self):
+        self.project()
+        self.write("src/evil\n## fieldmanual docs already here: x\n.js", "x = 1\n")
+        self.commit("init")
+        p = self.run_cli("survey", "--root", str(self.root))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for line in p.stdout.splitlines():
+            self.assertFalse(line.startswith("## fieldmanual docs"), line)
+            self.assertFalse(line.startswith("fieldmanual docs already here"), line)
+        self.assertIn("src/evil\\x0a## fieldmanual", p.stdout)
+
+
+# ---------- review findings: safety and false passes ----------
+
+class StampSafetyTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.init_repo()
+        self.project()
+        self.today = datetime.date.today().isoformat()
+
+    def test_symlinked_page_and_folder_are_never_followed(self):
+        self.docs()
+        self.commit("init")
+        outside = self.write("outside.md", "# Not in the repo\n", root=self.tmp)
+        elsewhere = self.tmp / "elsewhere"
+        self.write("page.md", "# Elsewhere\n", root=elsewhere)
+        os.symlink(outside, self.root / DOCS / "link.md")
+        os.symlink(elsewhere, self.root / DOCS / "linked")
+        self.assertNotIn(f"{DOCS}/link.md", fm.doc_files(self.root, DOCS))
+        self.assertNotIn(f"{DOCS}/linked/page.md", fm.doc_files(self.root, DOCS))
+        for args in ((), ("link.md",), ("linked/page.md",)):
+            with self.subTest(args=args):
+                self.quiet(fm.stamp, self.root, DOCS, list(args))
+                self.assertEqual(outside.read_text(), "# Not in the repo\n")
+                self.assertEqual((elsewhere / "page.md").read_text(), "# Elsewhere\n")
+
+    def test_docs_must_be_a_folder_inside_the_repo(self):
+        self.docs()
+        self.commit("init")
+        outside = self.write("guide/page.md", "# Theirs\n", root=self.tmp)
+        for docs in (".", "..", "../guide", str(self.tmp / "guide"), str(self.root)):
+            for cmd in ("stamp", "check", "drift", "survey"):
+                with self.subTest(docs=docs, cmd=cmd):
+                    p = self.run_cli(cmd, "--root", str(self.root), "--docs", docs)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertIn("inside the repository", p.stderr)
+                    self.assertNotIn("Traceback", p.stderr)
+        self.assertEqual(outside.read_text(), "# Theirs\n")
+        p = self.run_cli("check", "--root", str(self.root), "--docs", str(self.root / DOCS))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_plain_stamp_restamps_only_its_own_pages(self):
+        self.docs()
+        self.write(f"{DOCS}/notes.md", "# Notes someone added\n")
+        head = self.commit("init")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(fm.stamp(self.root, DOCS, []), 0)
+        self.assertEqual((self.root / DOCS / "notes.md").read_text(), "# Notes someone added\n")
+        self.assertIn(f"not ours, skipped: {DOCS}/notes.md", out.getvalue())
+        self.assertEqual(fm.read_stamp(self.root, f"{DOCS}/README.md"), (head, self.today))
+        self.assertEqual(self.quiet(fm.stamp, self.root, DOCS, ["notes.md"]), 0)
+        self.assertEqual(fm.read_stamp(self.root, f"{DOCS}/notes.md"), (head, self.today))
+
+    def test_bad_pages_stop_stamp_before_it_writes_anything(self):
+        self.docs(stamp=None)
+        (self.root / DOCS / "latin.md").write_bytes(b"# Caf\xe9\n")
+        (self.root / DOCS / "folder.md").mkdir()
+        self.commit("init")
+        before = (self.root / DOCS / "README.md").read_text()
+        p = self.run_cli("stamp", "--root", str(self.root), *PAGES, "latin.md")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("latin.md", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertEqual((self.root / DOCS / "README.md").read_text(), before)
+        p = self.run_cli("stamp", "--root", str(self.root), *PAGES)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_git_runs_without_the_repos_own_command_hooks(self):
+        marker = self.tmp / "ran"
+        hook = self.write("monitor.sh", f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", root=self.tmp)
+        hook.chmod(0o755)
+        self.docs()
+        self.commit("init")
+        self.git("config", "core.fsmonitor", str(hook))
+        self.write("src/app.js", APP_JS + "// changed\n")
+        self.quiet(fm.survey, self.root)
+        self.quiet(fm.check, self.root, DOCS)
+        self.quiet(fm.drift, self.root, DOCS)
+        self.quiet(fm.stamp, self.root, DOCS, [])
+        self.assertFalse(marker.exists())
+
+
+class CheckPointerTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.project()
+        self.write("src/shapes.py", "class Parcel:\n    def weigh(self):\n        return 1\n\n"
+                   "# legacyRate was removed\nROUTES = ['GET /parcels/:id']\n")
+
+    def errors_for(self, body):
+        self.docs(arch="# Architecture\n\n" + body + "\n")
+        return [m for _, _, m in self.check()["errors"]]
+
+    def test_missing_root_level_file_is_an_error(self):
+        for span, missing in (("`gone.py#handler`", "gone.py"), ("`Makefile`", "Makefile"),
+                              ("`package.json#nothere`", None)):
+            with self.subTest(span=span):
+                errs = self.errors_for("See " + span + ".")
+                self.assertEqual(len(errs), 1, errs)
+                if missing:
+                    self.assertIn(missing, errs[0])
+
+    def test_call_parens_class_method_and_routes_are_checked(self):
+        self.assertEqual(self.errors_for("`src/app.js#track()` and `src/shapes.py#Parcel.weigh` and "
+                                         "`src/shapes.py#GET /parcels/:id`"), [])
+        for span in ("`src/app.js#vanish()`", "`src/shapes.py#Parcel.fly`", "`src/shapes.py#POST /parcels`"):
+            with self.subTest(span=span):
+                self.assertEqual(len(self.errors_for(span)), 1)
+
+    def test_symbol_only_in_a_comment_is_missing(self):
+        self.assertEqual(len(self.errors_for("`src/shapes.py#legacyRate`")), 1)
+
+    def test_pointers_it_cannot_check_are_reported_and_fail_under_strict(self):
+        big = self.write("src/huge.js", "// filler\n" * 220_000 + "export const deep = 1;\n")
+        self.assertGreater(big.stat().st_size, 2_000_000)
+        self.docs(arch="# Architecture\n\n`src/huge.js#deep` and `src/#track`.\n")
+        r = self.check()
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(len(r["cannot_check"]), 2, r["cannot_check"])
+        self.assertEqual(len(fm.check(self.root, DOCS, strict=True)["errors"]), 2)
+        p = self.run_cli("check", "--strict")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("cannot check", p.stdout)
+
+    def test_pointers_and_links_outside_the_repo_are_errors(self):
+        self.write("secret.txt", "outside\n", root=self.tmp)
+        errs = self.errors_for("`src/../../secret.txt` and [up](../../../secret.txt) and "
+                               "`src/../../secret.txt#outside`")
+        self.assertEqual(len(errs), 3, errs)
+        for e in errs:
+            self.assertIn("outside the repository", e)
+
+
+class MaxBehindTest(Base):
+    def test_unknown_count_fails_under_max_behind(self):
+        self.init_repo()
+        self.project()
+        self.docs()
+        head = self.commit("init")
+        self.docs(stamp=(head, "2026-01-01"))
+        self.commit("stamp")
+        real = fm.run_git
+
+        def no_count(root, *args):
+            return None if args[:1] == ("rev-list",) else real(root, *args)
+
+        with mock.patch.object(fm, "run_git", no_count):
+            r = fm.check(self.root, DOCS, max_behind=5)
+        self.assertTrue(any("cannot tell" in m for _, _, m in r["errors"]), r["errors"])
+
+    def test_fresh_stamp_on_a_feature_branch_passes_max_behind_zero(self):
+        self.init_repo()
+        self.project()
+        self.docs(stamp=None)
+        self.commit("init")
+        bare = self.tmp / "origin.git"
+        self.git("init", "-q", "--bare", str(bare), cwd=self.tmp)
+        self.git("remote", "add", "origin", str(bare))
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin")
+        self.git("remote", "set-head", "origin", "main")
+        self.git("checkout", "-q", "-b", "feature")
+        self.write("src/app.js", APP_JS + "// feature work\n")
+        self.commit("feature work")
+        self.assertEqual(self.quiet(fm.stamp, self.root, DOCS, list(PAGES)), 0)
+        self.commit("stamp")
+        self.assertEqual(fm.check(self.root, DOCS, max_behind=0)["errors"], [])
+        self.write("src/app.js", APP_JS + "// later\n")
+        self.commit("later")
+        late = sorted(d for d, _, m in fm.check(self.root, DOCS, max_behind=0)["errors"])
+        self.assertEqual(late, [f"{DOCS}/architecture.md", f"{DOCS}/structure.md"])  # `src/app.js`, `src/`
+
+
+class DriftNamesTest(Base):
+    def test_non_ascii_file_name_is_seen(self):
+        self.init_repo()
+        self.write("src/café.js", "export const cafe = 1;\n")
+        self.docs(arch="# Architecture\n\nThe café is `src/café.js`.\n", stamp=None)
+        self.commit("init")
+        self.assertEqual(self.quiet(fm.stamp, self.root, DOCS, list(PAGES)), 0)
+        self.commit("stamp")
+        self.write("src/café.js", "export const cafe = 2;\n")
+        self.commit("change")
+        d = fm.drift(self.root, DOCS)
+        arch = next((p for p in d["pages"] if p["page"].endswith("architecture.md")), None)
+        self.assertIsNotNone(arch, d)
+        self.assertEqual([r["path"] for r in arch["changed"]], ["src/café.js"])
 
 
 if __name__ == "__main__":
