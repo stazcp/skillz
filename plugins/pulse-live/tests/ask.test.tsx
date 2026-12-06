@@ -11,6 +11,7 @@ const STILL = 'Pulse board shown; a board is already asked for. /pulse-live mini
 const ASKING = 'Asking for a board…'
 const RUNNING = 'No board yet, and a turn is running: ask for /pulse once it ends.'
 const UNASKED = 'Could not ask for a board: ask for /pulse.'
+const CUT = 'Asked for a board, but the turn ended before one came: open the pane again to ask again.'
 const MISSED =
   'Asked for a board, and none came back. Pulse 0.4.0 or later writes one where this pane reads it: check it is installed and its Bash call allowed, then ask for /pulse.'
 
@@ -100,19 +101,35 @@ test('nothing is asked while a turn runs, and the reason goes when it ends', asy
   expect(await said($)).toBe('No board: pulse writes one when asked for /pulse.')
 })
 
-test('loaded mid-turn, nothing is sent until the turn is seen to end', async ($, on) => {
+test('background agents keep the session busy, and that holds back no ask and no answer', async ($, on) => {
   const { clock, prompts, world } = host(on, { ...REPO, board: undefined, doing: 'busy' })
 
-  // The engine says a turn is running, though this mod never saw it start.
+  // The engine says busy, but no main turn has started: agents are out.
   await $.session.start(START)
-  expect(await command($)).toBe(SHOWN)
+  expect(await command($)).toBe(ASKED)
   await clock.settle()
-  expect(prompts).toEqual([])
+  expect(prompts).toEqual([ASK])
+
+  // The board comes with a question: an answer goes too, by press and by command.
+  world.board = JSON.stringify(BUSY)
+  await $.turn.start({ text: ASK.text, turnId: 't2' })
+  await $.turn.complete({ ...TURN, turnId: 't2' })
+  expect(await command($, 'answer later')).toBe('sending: later')
+  await clock.settle()
+  expect(prompts.map(prompt => prompt.text)).toEqual([ASK.text, 'later'])
+})
+
+test('a main turn whose end was missed holds nothing back once the session says it is idle', async ($, on) => {
+  const { clock, prompts } = host(on, { ...REPO, board: undefined })
+  await $.turn.complete(TURN)
+
+  // The turn starts, and its end is never heard (the mod was off for it).
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  expect(await command($)).toBe(SHOWN)
   expect(await said($)).toBe(RUNNING)
 
-  // Its end is seen: the ask may go.
-  world.doing = 'idle'
-  await $.turn.complete(TURN)
+  // The engine says the session has nothing running: the flag clears.
+  await $.session.state({ status: 'idle' } as never)
   await hide($)
   expect(await command($)).toBe(ASKED)
   await clock.settle()
@@ -170,7 +187,7 @@ test('the ask goes with the command as its consent, and without on an engine tha
   expect(await said($)).toBe(ASKING)
 })
 
-test('an ask that is not taken, or brings no board, says so, and a missed one is not repeated', async ($, on) => {
+test('an ask that is not taken, or brings no board, says why, and the next opening asks again', async ($, on) => {
   const { clock, prompts, world } = host(on, { ...REPO, board: undefined, refusals: 2 })
   await $.turn.complete(TURN)
 
@@ -187,20 +204,24 @@ test('an ask that is not taken, or brings no board, says so, and a missed one is
   await clock.settle()
   expect(await said($)).toBe(UNASKED)
 
-  // Taken, and the turn ends with no board: pulse is missing or too old, so
-  // the pane says so and opening it again asks nothing more.
+  // Taken, and the turn is cut off before a board came: not pulse's doing.
   world.isDeaf = false
   await hide($)
   expect(await command($)).toBe(ASKED)
   await clock.settle()
   expect(prompts).toEqual([ASK])
   await $.turn.start({ text: ASK.text, turnId: 't2' })
-  await $.turn.complete({ ...TURN, turnId: 't2' })
-  expect(await said($)).toBe(MISSED)
+  await $.turn.complete({ ...TURN, turnId: 't2', reason: 'aborted', isAborted: true })
+  expect(await said($)).toBe(CUT)
+
+  // Opened again after that turn, it asks again; the turn answers with no
+  // board, so pulse is missing or too old, and the pane says so.
   await hide($)
-  expect(await command($)).toBe(SHOWN)
+  expect(await command($)).toBe(ASKED)
   await clock.settle()
-  expect(prompts).toEqual([ASK])
+  expect(prompts).toEqual([ASK, ASK])
+  await $.turn.start({ text: ASK.text, turnId: 't3' })
+  await $.turn.complete({ ...TURN, turnId: 't3' })
   expect(await said($)).toBe(MISSED)
 })
 
@@ -250,6 +271,13 @@ test('the record says how the pane stands the moment it changes', async ($, on) 
   await $.session.end({ ...END, reason: 'unload' as never })
   expect(pulse().pane).toBe('closed')
   expect(pulse().auto.endedAt).toBeUndefined()
+  // Nor does a look for a board still on the clock, or any later write, say otherwise.
+  world.board = JSON.stringify({ ...BUSY, title: 'Search shipped' })
+  await clock.advance(9_000)
+  await clock.settle()
+  expect(pulse().pane).toBe('closed')
+  await $.turn.complete(TURN)
+  expect(pulse().pane).toBe('closed')
 
   // The chat ends while the pane is up: closed, and ended.
   world.sessionId = 's-0002'
@@ -285,6 +313,34 @@ test('an open pane shows a board written mid-turn, and stops looking once it is 
   expect(pulse().board.title).toBe('Search rework')
   await $.turn.complete({ ...TURN, turnId: 't2' })
   expect(pulse().board.title).toBe('Search shipped')
+})
+
+test('after a /clear the new chat\'s record says how the pane actually stands', async ($, on) => {
+  const { panes, pulse, world } = host(on, { ...REPO, board: JSON.stringify(BUSY) })
+  await $.turn.complete(TURN)
+  await command($)
+  expect(pulse().pane).toBe('full')
+
+  // The pane stays up through the /clear: the new chat's record says so.
+  await $.session.end({ ...END, reason: 'clear' })
+  world.sessionId = 's-0002'
+  await $.turn.start({ text: 'hello', turnId: 't2' })
+  expect(pulse('s-0002').pane).toBe('full')
+  expect(pulse().pane).toBe('closed')
+
+  // It does not survive the next one: the record says closed, not full.
+  await $.session.end({ ...END, sessionId: 's-0002', reason: 'clear' })
+  panes.clear()
+  world.sessionId = 's-0003'
+  await $.turn.start({ text: 'hello', turnId: 't3' })
+  expect(pulse('s-0003').pane).toBe('closed')
+
+  // Up but behind another plugin's pane, nobody sees it: not on screen either.
+  await command($)
+  expect(pulse('s-0003').pane).toBe('full')
+  world.isBehind = true
+  await $.turn.complete({ ...TURN, turnId: 't3' })
+  expect(pulse('s-0003').pane).toBe('closed')
 })
 
 // The pane as a surface mounts it, for its own control.

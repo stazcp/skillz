@@ -52,6 +52,7 @@ const BUSY = 'No board yet, and a turn is running: ask for /pulse once it ends.'
 const UNASKED = 'Could not ask for a board: ask for /pulse.'
 const MISSED =
   'Asked for a board, and none came back. Pulse 0.4.0 or later writes one where this pane reads it: check it is installed and its Bash call allowed, then ask for /pulse.'
+const CUT = 'Asked for a board, but the turn ended before one came: open the pane again to ask again.'
 // How often an open pane looks for a board written since the record was: a
 // board printed mid-turn shows without waiting for the turn to end. Reading
 // only; nothing is ever sent on the clock's account.
@@ -320,7 +321,16 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
     boardFile === undefined ? undefined : await $.fs.read(boardFile).then(boardOf, () => undefined)
   const board = written?.sessionId === sessionId ? written : undefined
   boardAt = boardFile === undefined ? undefined : { sessionId, path: boardFile }
-  const pane = await read($, view)
+  // The pane as it actually stands: one the engine no longer has (closed by
+  // its mark, or gone with a /clear) is not up, and one it has but nobody
+  // sees is not on screen.
+  const up = await $.ui
+    .panes()
+    .then(panes => panes.find(one => one.id === PANE))
+    .catch(() => undefined)
+  if (up === undefined) await update($, view, () => 'closed' as const).catch(() => undefined)
+  const shown_ = await read($, view)
+  const pane: View = up !== undefined && up.isShown && up.isPlaced ? shown_ : 'closed'
   const [workspace, surface, socket] = await Promise.all([
     $.env.get('CMUX_WORKSPACE_ID'),
     $.env.get('CMUX_SURFACE_ID'),
@@ -468,13 +478,12 @@ const watch = ($: EngineInterface) => {
   $.clock.after(POLL_MS, () => void tick().catch(stop))
 }
 
-/** True while a turn of the main conversation runs, by what is kept or what the engine says. */
-const isBusy = async ($: EngineInterface) => {
-  if (await read($, isWorking)) return true
-  const { state } = (await $.session.info().catch(() => ({}))) as { state?: { status?: string } }
-
-  return state?.status === 'busy'
-}
+/**
+ * True while a turn of the main conversation runs, by its own start and end.
+ * Never the engine's `busy`, which background agents keep up too, and an
+ * answer is not to wait on them.
+ */
+const isBusy = ($: EngineInterface) => read($, isWorking)
 
 /**
  * Sends a prompt as the person's, with their act as its consent, and says
@@ -598,9 +607,8 @@ const send = async (
 const ask = async ($: EngineInterface): Promise<'asked' | 'asking' | 'no'> => {
   const [held, sessionId, was] = await Promise.all([read($, kept), $.session.id(), read($, asking)])
   if (held === null || held.sessionId !== sessionId || held.board !== undefined) return 'no'
+  // One ask out at a time: another only once a turn has ended since.
   if (was === ASKING) return 'asking'
-  // One that brought nothing would bring nothing again: the pane says why.
-  if (was === MISSED) return 'no'
   if (await isBusy($)) {
     await update($, asking, () => BUSY)
 
@@ -674,8 +682,8 @@ export const register: Register = on => {
     if (state?.status === 'idle' || state?.status === 'waiting') {
       await update($, isWorking, () => false).catch(() => undefined)
     }
-    // Loaded mid-turn, the turn's start was never seen: the engine says it.
-    if (state?.status === 'busy') await update($, isWorking, () => true).catch(() => undefined)
+    // The engine's `busy` is not read as a main turn: background agents keep
+    // it up too, and a flag set from it would hold every answer back.
     await record($)
 
     return started
@@ -695,7 +703,11 @@ export const register: Register = on => {
     }
     if (ENDS.includes(e.reason)) await end($, e.sessionId)
     // This mod alone turned off: its pane is drawn by nothing from now on.
-    else if (e.reason === 'unload') await end($, e.sessionId, false).catch(() => undefined)
+    else if (e.reason === 'unload') {
+      // Nothing draws the pane from now on, and nothing looks for boards.
+      await update($, view, () => 'closed' as const).catch(() => undefined)
+      await end($, e.sessionId, false).catch(() => undefined)
+    }
 
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -753,6 +765,15 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // The engine says the session has nothing running: no main turn is either,
+  // so a turn end this mod missed holds nothing back.
+  on('session.state', async ($, e, next) => {
+    const { status } = e as { status?: string }
+    if (status === 'idle' || status === 'waiting') await update($, isWorking, () => false)
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   // A turn of the main conversation begins: no answer is sent until it ends.
   // The record says so too, so a reader tells a running turn from an idle one.
   on('turn.start', async ($, e, next) => {
@@ -780,7 +801,10 @@ export const register: Register = on => {
     // A turn that kept a board from being asked for is over: the pane says so no longer.
     const was = await read($, asking)
     if (was === BUSY) await update($, asking, () => null)
-    if (was === ASKING && (await read($, kept))?.board === undefined) await update($, asking, () => MISSED)
+    // Ended with no board: blamed on pulse only when the turn answered.
+    if (was === ASKING && (await read($, kept))?.board === undefined) {
+      await update($, asking, () => (e.reason === 'answer' ? MISSED : CUT))
+    }
 
     return done
   }).catch(($, e, next) => next(e))

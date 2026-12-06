@@ -107,6 +107,7 @@ export const host = (on: On, given: World = {}) => {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('session.state', (_, e) => ({ status: e.status }) as never)
   // Every prompt a plugin submitted, as the session would take it.
   const prompts: { text: string; origin: unknown }[] = []
   on('prompt.submit', (_, e) => {

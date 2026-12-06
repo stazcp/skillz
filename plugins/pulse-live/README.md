@@ -164,12 +164,13 @@ the board comes. It asks only from your own command, never on a timer or as
 it draws, and at most one ask is out at a time: opening the pane again before
 a turn has ended asks nothing more. The prompt goes once the command has
 answered, and only if the chat is the same, no turn has started and the pane
-is still up. While a turn runs (one this mod saw start, or one the session
-says is running, should the mod have loaded mid-turn) it asks nothing and
-says to ask for `/pulse` once the turn ends. An ask the session does not
-take says so. A turn that ends with no board says pulse 0.4.0 or later is
-needed where the pane reads it, and the pane does not ask again in that
-chat. A hosted session, which has no record, is never asked for one.
+is still up. While a turn of the main conversation runs (by its own start
+and end, never the session's busy state, which background agents keep up
+too) it asks nothing and says to ask for `/pulse` once the turn ends. An ask
+the session does not take says so. A turn that answers with no board says
+pulse 0.4.0 or later is needed where the pane reads it; one cut off says
+only that it ended first. Either way the next opening asks again. A hosted
+session, which has no record, is never asked for one.
 
 While the pane is on screen, pulse prints one line in the chat in place of
 the board (its title, its symbols counted and its question), since the pane
@@ -256,8 +257,9 @@ looking once the pane is hidden.
     is there only when the surface id is set, and the other two only when
     they are; outside cmux there is no `terminal`.
 - `pane`: how this chat's pane stands, `full` or `compact` while it is on
-  screen, `closed` otherwise. Written the moment it changes; `closed` once
-  the chat ends or the mod is turned off. Pulse prints one line in the chat
+  screen, `closed` otherwise (gone, hidden behind another pane, or gone with
+  a `/clear`). Written the moment it changes; `closed` once the chat ends or
+  the mod is turned off. Pulse prints one line in the chat
   in place of the board only while it is `full` or `compact`.
 - `product` is the folder name of the repository's main checkout, the same for
   every worktree of it; outside git, the folder the session is in.
