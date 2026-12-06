@@ -59,6 +59,11 @@ export type PulseRecord = {
   /** When the record was written: when `auto` was read. */
   updatedAt: string
   auto: Auto
+  /**
+   * How the pulse-live pane stands for this chat: `full` or `compact` while it
+   * is on screen, `closed` otherwise, and once the chat or the mod has ended.
+   */
+  pane?: View
   board?: Board
 }
 

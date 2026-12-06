@@ -31,8 +31,12 @@ same real-home guard. pulse needs `--allow-tools Bash` to write its board file
 into the fixture repo's git directory, or outside git under the temp HOME;
 where the sandbox refuses that write, the case grades the call and that the
 reply stays the board alone. The one line pulse prints when the pulse-live
-pane is on has no case: the eval runs no session-start hook to stand in for
-the mod's record, and its sandbox refuses the board write that line depends on.
+pane is on screen has no case: the eval runs no session-start hook to stand
+in for the mod's record, and its sandbox refuses the board write that line
+depends on. `plugins/pulse/tests/board-command.sh` covers it instead: it runs
+the board command exactly as the skill has it, under bash and zsh, and checks
+where it writes and that it prints `pane` only when the board was written and
+the record says the pane is on screen.
 
 `scripts/eval-changed.sh` runs the suites of the plugins changed against
 `origin/main` (committed and uncommitted), with those grants, in cheap mode

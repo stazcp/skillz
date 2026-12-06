@@ -290,10 +290,10 @@ other tools can show it: inside a git repository `pulse.json` in the git
 directory (per worktree, never committed), outside one
 `~/.claude/pulse/boards/<session id>.json`. That write is one Bash command:
 a session that asks before running Bash asks for it too, and when it is
-refused pulse prints the board and skips the file. With
-[pulse-live](#pulse-live) on, the board is in its pane, so the chat gets one
-line in its place (title, symbols counted, the question) unless you ask to
-see the board there.
+refused pulse prints the board and skips the file. While
+[pulse-live](#pulse-live)'s pane is on screen, the board is in it, so the
+chat gets one line in its place (title, symbols counted, the question)
+unless you ask to see the board there.
 
 ## pulse-live
 
@@ -317,7 +317,8 @@ board written well before the rest was read says how old it is. In the pane
 the question's answers are buttons: click one, or press its digit, and it is
 sent as your next prompt, only ever an answer the board offers. Opened on a
 chat with no board, the pane asks the model for one, so `/pulse` need not
-follow, and pulse then prints one line in the chat instead of the board. The same
+follow, and while the pane is on screen pulse prints one line in the chat
+instead of the board. The same
 record is kept per chat in `~/.claude/pulse/sessions/`, for a board app to
 read. It watches, and acts only on your own press or command; with
 orc-ledger installed too, each keeps its own row.

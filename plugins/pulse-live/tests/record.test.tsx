@@ -33,6 +33,8 @@ test('a turn end writes the board and the free facts to one file per chat', asyn
       lastTurnAt: '2026-01-01T12:00:00.000Z',
       terminal: { workspace: 'ws-1', surface: 'sf-1' },
     },
+    // No pane is up, so pulse prints its board in the chat.
+    pane: 'closed',
     board: BOARD,
   })
   expect([...writes.keys()]).toEqual([FILE])
@@ -196,6 +198,7 @@ test('outside git the record has no board, no git facts, and gh is not asked', a
     transcriptPath: TRANSCRIPT,
     updatedAt: '2026-01-01T12:00:00.000Z',
     auto: { turn: 'idle', agentsOut: 2, lastTurnAt: '2026-01-01T12:00:00.000Z' },
+    pane: 'closed',
   })
   expect(asked('gh')).toBe(0)
 })
