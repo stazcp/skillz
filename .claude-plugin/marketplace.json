@@ -72,6 +72,11 @@
       "name": "autopilot",
       "source": "./plugins/autopilot",
       "description": "Carry a branch from working tree to merge-ready unattended: review until the findings stop, raise the PR with the repo's own create-pr skill, then work reviewers and CI until nothing is left. Capped, with a resumable ledger. Never merges unless --auto-merge; cleans up with /wrap once the PR has merged."
+    },
+    {
+      "name": "fieldmanual",
+      "source": "./plugins/fieldmanual",
+      "description": "Internal docs for any codebase that people and agents can trust: how it works, a folder map, architecture diagrams, the data model and how to extend it, where every claim names the file that proves it and a script fails CI when a named path or symbol is gone. Generate, update only what changed, or just check. Never overwrites docs it did not write; never copies secrets."
     }
   ]
 }

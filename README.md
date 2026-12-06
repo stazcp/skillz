@@ -25,6 +25,7 @@ except where the table says so.
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 | [wrap](#wrap) | Clean up worktrees and branches once their PR is done, from a dry-run table; never removes anything that could lose work |
 | [autopilot](#autopilot) | Carry a branch to a merge-ready PR unattended: review, raise, then work reviewers and CI, capped and resumable; never merges unless asked (cleans up with wrap if installed) |
+| [fieldmanual](#fieldmanual) | Internal docs for any codebase, for people and agents: how it works, a folder map, diagrams, where every claim names its file and a script fails CI when one goes stale |
 
 With orc and orc-ledger installed, the prompt shows what is out right now:
 
@@ -48,6 +49,7 @@ With orc and orc-ledger installed, the prompt shows what is out right now:
 /plugin install verify@staz
 /plugin install wrap@staz
 /plugin install autopilot@staz
+/plugin install fieldmanual@staz
 ```
 
 Or, from a checkout of this repo, install them all in one go:
@@ -434,6 +436,50 @@ The ledger, one file per run, lives outside every repo at
 `$SKILLZ_CONTEXT/autopilot/` (default `~/.config/skillz/autopilot/`), so a run
 in a fresh session can resume where the last one stopped.
 
+## fieldmanual
+
+Internal docs for a codebase, written for the people and agents who change
+it: what each part does, where it lives and how the parts talk.
+
+| | |
+|---|---|
+| `/fieldmanual` | Survey the repo and write the doc set under `docs/internal/` |
+| `/fieldmanual <folder>` | Write or refresh the page for one part: for monorepos, or to fill a set in one area at a time |
+| `/fieldmanual update [page]` | Re-check only the pages that name code changed since they were checked |
+| `/fieldmanual check` | Run the checker and report; reads no code, edits nothing |
+| `/fieldmanual check --install` | Copy the checker into the repo so CI can run it |
+
+The set is an index with a "where things are handled" table, an architecture
+page with small Mermaid diagrams, an annotated folder map, a page per part
+on larger repos, the data model, how-to-extend recipes, decisions, and a
+short block in `AGENTS.md` that sends agents to the index first.
+
+Docs are only useful while they are true, so every claim names the file
+that proves it, as a path from the repo root with the function after a `#`
+(`src/billing/invoice.ts#closeInvoice`), and each page records the commit it
+was checked against. What could not be confirmed in code becomes an open
+question, and what the README promises but the code lacks goes on its own
+"planned" page, never among the facts.
+
+That makes staleness checkable without a model. The checker fails on a named
+path or symbol that no longer exists, a broken link, a page with no stamp, a
+secret-shaped string or a value from a local env file, and warns on a
+diagram that is likely not to render. `update` diffs the code from each
+page's own commit and re-reads only what that page names.
+
+It reads env variable names, never values, and skips anything the repo's
+agent-ignore files list. It never writes over docs it did not write: with
+hand-written pages already in the target folder, or a hand-written set of
+the same kind anywhere else in the repo, it writes nothing, lists them and
+asks whether to keep and check yours, write beside it or replace it. In
+`AGENTS.md` and `CLAUDE.md` it only ever touches its own marked block, and
+adds that block to a file you wrote only after asking. It does not commit;
+the pages are drafts until someone who knows the code has read them.
+
+The script is `plugins/fieldmanual/skills/fieldmanual/scripts/fieldmanual.py`
+(`survey`, `check`, `drift`, `stamp`; Python 3.9+, no packages), with unit
+tests in `plugins/fieldmanual/tests`.
+
 ## Private settings
 
 Some skills read optional private settings from one folder: `$SKILLZ_CONTEXT`,
@@ -458,7 +504,8 @@ symlink it to `~/.config/skillz`. `brain` keeps its vault specs separately, in
 ## Development
 
 Each skill plugin has a `claude plugin eval` suite, and a mod has unit tests.
-wrap's script also has unit tests: `python3 -m unittest discover -s plugins/wrap/tests`.
+wrap's and fieldmanual's scripts also have unit tests: `python3 -m unittest discover -s plugins/wrap/tests`
+(or `plugins/fieldmanual/tests`).
 `scripts/eval-changed.sh` runs the suites of whatever a branch changed, and CI
 runs it on every pull request. See [docs/evals.md](docs/evals.md).
 
