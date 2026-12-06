@@ -285,11 +285,15 @@ and detail only when you ask for a row.
 ╰──────────────────────────────────────────────────────────╯
 ```
 
-Inside a git repository it also keeps the board in `pulse.json` in the git
-directory (per worktree, never committed, stamped with the chat that wrote
-it), so other tools can show it. That
-write is one Bash command: a session that asks before running Bash asks for
-it too, and when it is refused pulse prints the board and skips the file.
+It also keeps the board in a file, stamped with the chat that wrote it, so
+other tools can show it: inside a git repository `pulse.json` in the git
+directory (per worktree, never committed), outside one
+`~/.claude/pulse/boards/<session id>.json`. That write is one Bash command:
+a session that asks before running Bash asks for it too, and when it is
+refused pulse prints the board and skips the file. While
+[pulse-live](#pulse-live)'s pane is on screen, the board is in it, so the
+chat gets one line in its place (title, symbols counted, the question)
+unless you ask to see the board there.
 
 ## pulse-live
 
@@ -302,7 +306,7 @@ the prompt, with no `/pulse` typed.
 
 | | |
 |---|---|
-| `/pulse-live` | Show the board in a pane; again to minimize it, again to hide it |
+| `/pulse-live` | Show the board in a pane, asking for one when the chat has none; again to minimize it, again to hide it |
 | `/pulse-live answer <n>` | Send one of the answers the board's question offers, by its number or its words |
 
 When a session starts and at every turn end, code reads the board pulse last
@@ -311,7 +315,10 @@ checks, agents out). The row shows the board's title, its symbols counted and
 its question, or with no board the branch, PR checks, turn and agents out. A
 board written well before the rest was read says how old it is. In the pane
 the question's answers are buttons: click one, or press its digit, and it is
-sent as your next prompt, only ever an answer the board offers. The same
+sent as your next prompt, only ever an answer the board offers. Opened on a
+chat with no board, the pane asks the model for one, so `/pulse` need not
+follow, and while the pane is on screen pulse prints one line in the chat
+instead of the board. The same
 record is kept per chat in `~/.claude/pulse/sessions/`, for a board app to
 read. It watches, and acts only on your own press or command; with
 orc-ledger installed too, each keeps its own row.

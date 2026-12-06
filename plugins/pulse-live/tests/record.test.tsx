@@ -33,6 +33,8 @@ test('a turn end writes the board and the free facts to one file per chat', asyn
       lastTurnAt: '2026-01-01T12:00:00.000Z',
       terminal: { workspace: 'ws-1', surface: 'sf-1' },
     },
+    // No pane is up, so pulse prints its board in the chat.
+    pane: 'closed',
     board: BOARD,
   })
   expect([...writes.keys()]).toEqual([FILE])
@@ -196,8 +198,50 @@ test('outside git the record has no board, no git facts, and gh is not asked', a
     transcriptPath: TRANSCRIPT,
     updatedAt: '2026-01-01T12:00:00.000Z',
     auto: { turn: 'idle', agentsOut: 2, lastTurnAt: '2026-01-01T12:00:00.000Z' },
+    pane: 'closed',
   })
   expect(asked('gh')).toBe(0)
+})
+
+test("outside git the board is the one pulse keeps for this chat under the home folder", async ($, on) => {
+  const { asked, clock, pulse, world } = host(on, { loose: JSON.stringify(BOARD) })
+
+  await $.turn.complete(TURN)
+  await clock.settle()
+  expect(pulse().board).toEqual(BOARD)
+  expect(pulse().auto).toEqual({ turn: 'idle', agentsOut: 2, lastTurnAt: '2026-01-01T12:00:00.000Z' })
+  expect(asked('gh')).toBe(0)
+
+  // The file says it is another chat's, or says no chat: its board, and the
+  // question on it, are not this chat's.
+  for (const sessionId of ['s-0009', '', undefined]) {
+    world.loose = JSON.stringify({ ...BOARD, sessionId })
+    await $.turn.complete(TURN)
+    expect('board' in pulse()).toBe(false)
+  }
+
+  // Another chat reads its own file, not this one's.
+  world.loose = JSON.stringify({ ...BOARD, sessionId: 's-0002' })
+  world.sessionId = 's-0002'
+  await $.session.start(START)
+  expect(pulse('s-0002').board).toEqual({ ...BOARD, sessionId: 's-0002' })
+
+  // A file that is not a board is no board.
+  world.loose = 'not json'
+  await $.turn.complete(TURN)
+  expect('board' in pulse('s-0002')).toBe(false)
+})
+
+test('inside a repository the board is the git directory\'s, never the one under the home folder', async ($, on) => {
+  const { pulse, world } = host(on, { ...REPO, board: undefined, loose: JSON.stringify(BOARD) })
+
+  await $.turn.complete(TURN)
+  expect('board' in pulse()).toBe(false)
+
+  // A git too old to say where its directory is has no board either.
+  world.isOldGit = true
+  await $.turn.complete(TURN)
+  expect('board' in pulse()).toBe(false)
 })
 
 test('a git too old to give absolute paths keeps the branch facts and leaves the board out', async ($, on) => {

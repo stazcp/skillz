@@ -9,6 +9,8 @@ export const CWD = '/work/lumen-wt'
 export const GIT_DIR = '/work/lumen/.git/worktrees/lumen-wt'
 export const SESSION = 's-0001'
 export const FILE = `${HOME}/.claude/pulse/sessions/${SESSION}.json`
+/** Where pulse keeps this chat's board outside a git repository. */
+export const LOOSE = `${HOME}/.claude/pulse/boards/${SESSION}.json`
 export const TRANSCRIPT = `${HOME}/.claude/projects/-work-lumen-wt/${SESSION}.jsonl`
 export const NOON = Date.parse('2026-01-01T12:00:00Z')
 export const START = { cwd: CWD, surface: 'terminal', isInteractive: true } as const
@@ -55,6 +57,8 @@ export type World = {
   env?: Record<string, string>
   /** What `<git dir>/pulse.json` holds; absent for no file. */
   board?: string
+  /** What `~/.claude/pulse/boards/<this chat's id>.json` holds; absent for no file. */
+  loose?: string
   /** What `git status` prints; absent for a folder outside git. */
   status?: string
   /** What `gh pr view` prints; absent for a branch with no PR. */
@@ -103,6 +107,7 @@ export const host = (on: On, given: World = {}) => {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('session.state', (_, e) => ({ status: e.status }) as never)
   // Every prompt a plugin submitted, as the session would take it.
   const prompts: { text: string; origin: unknown }[] = []
   on('prompt.submit', (_, e) => {
@@ -159,7 +164,13 @@ export const host = (on: On, given: World = {}) => {
     })) as never,
   }))
   on('fs.read', (_, e) => {
-    const text = e.path === `${GIT_DIR}/pulse.json` ? world.board : writes.get(e.path)
+    const loose = LOOSE.replace(SESSION, world.sessionId ?? SESSION)
+    const text =
+      e.path === `${GIT_DIR}/pulse.json`
+        ? world.board
+        : e.path === loose
+          ? world.loose
+          : writes.get(e.path)
 
     return text === undefined ? { deny: 'ENOENT' } : { value: text }
   })

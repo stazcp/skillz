@@ -34,8 +34,7 @@ With a board ([pulse](../pulse) has printed one in this chat):
 - `/pulse-live to answer`, when the question has answers to pick from and
   the row has the room left.
 
-With no board (pulse has not printed one in this chat, or the chat is
-outside git):
+With no board (pulse has not printed one in this chat):
 
 ```
 ◆ lumen  feat/search  #12 ✔2/3  idle  1 agent out
@@ -156,8 +155,34 @@ answer goes out under your name:
   until the board's question changes, so a second press sends nothing. If the
   send fails, the pane says so and the buttons come back.
 
+### Asking for a board
+
+Opened on a chat that has a record and no board of its own, the pane asks
+for one: `/pulse-live` sends `Show the pulse board.` as your next prompt,
+which brings the pulse skill, and the pane says `Asking for a board…` until
+the board comes. It asks only from your own command, never on a timer or as
+it draws, and at most one ask is out at a time: opening the pane again before
+a turn has ended asks nothing more. The prompt goes once the command has
+answered, and only if the chat is the same, no turn has started and the pane
+is still up. While a turn of the main conversation runs (by its own start
+and end, never the session's busy state, which background agents keep up
+too) it asks nothing and says to ask for `/pulse` once the turn ends. An ask
+the session does not take says so. A turn that answers with no board says
+pulse 0.4.0 or later is needed where the pane reads it; one cut off says
+only that it ended first. Either way the next opening asks again. A hosted
+session, which has no record, is never asked for one.
+
+While the pane is on screen, pulse prints one line in the chat in place of
+the board (its title, its symbols counted and its question), since the pane
+has the rest; ask it to print the board in the chat and it does. The record
+says whether the pane is on screen (`pane`, below), written the moment you
+open, minimize or hide it, and pulse goes by that.
+
 With no board the pane says so, under what code did read. It follows the
-record as the row does, so it is current at every turn end.
+record as the row does, so it is current at every turn end, and while it is
+on screen it also looks for a new board every 3 seconds, so a board printed
+mid-turn shows without waiting for the turn to end. It only reads; it stops
+looking once the pane is hidden.
 
 ## The record
 
@@ -193,8 +218,10 @@ record as the row does, so it is current at every turn end.
 ```
 
 - `board` is what the [pulse](../pulse) skill last wrote to `pulse.json` in
-  this worktree's git directory, held to the shape above, and only when this
-  chat wrote it. Pulse stamps the file with `sessionId`, the chat it was
+  this worktree's git directory, or outside git to
+  `~/.claude/pulse/boards/<session id>.json`, held to the shape above, and
+  only when this chat wrote it. Outside git the file needs pulse 0.4.0 or
+  later; a git too old to give absolute paths (before 2.31) has no board. Pulse stamps the file with `sessionId`, the chat it was
   written in, and a record never carries another chat's board: a second chat
   in the same worktree starts with none, so it never shows the first one's
   question. A board from a pulse older than 0.3.1, which has no `sessionId`,
@@ -229,6 +256,11 @@ record as the row does, so it is current at every turn end.
     `CMUX_SURFACE_ID`, `CMUX_WORKSPACE_ID` and `CMUX_SOCKET_PATH`. The block
     is there only when the surface id is set, and the other two only when
     they are; outside cmux there is no `terminal`.
+- `pane`: how this chat's pane stands, `full` or `compact` while it is on
+  screen, `closed` otherwise (gone, hidden behind another pane, or gone with
+  a `/clear`). Written the moment it changes; `closed` once the chat ends or
+  the mod is turned off. Pulse prints one line in the chat
+  in place of the board only while it is `full` or `compact`.
 - `product` is the folder name of the repository's main checkout, the same for
   every worktree of it; outside git, the folder the session is in.
 - `cwd` is the folder the session is in, and `sessionId` the chat's id, which
@@ -276,7 +308,8 @@ before.
 
 Needs Claude Code 2.1.332 or later, running on your own machine (a hosted
 session writes nothing), on macOS or Linux, and pulse 0.3.1 or later for the
-board (an older pulse does not say which chat wrote it). `git` gives the branch facts
+board (an older pulse does not say which chat wrote it), 0.4.0 or later for a
+board outside git and for the one line in the chat. `git` gives the branch facts
 (2.31 or later for the board and the product name too) and `gh`, signed in,
 the PR; without either the record just has less in it. This
 plugin is a hooks module (a "mod"), an early-access part of Claude Code that

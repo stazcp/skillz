@@ -43,6 +43,20 @@ const DIGITS = 9
 const ENDS: readonly string[] = ['prompt_input_exit', 'clear', 'resume', 'logout', 'other']
 const NO_RECORD =
   'No pulse record for this chat. One is written at each turn end, though never in a hosted session.'
+// What `/pulse-live` sends, as the person's prompt, when it opens the pane on
+// a chat with no board of its own: the words that bring the pulse skill.
+const ASK = 'Show the pulse board.'
+// What the pane says of that ask, in place of saying there is no board.
+const ASKING = 'Asking for a board…'
+const BUSY = 'No board yet, and a turn is running: ask for /pulse once it ends.'
+const UNASKED = 'Could not ask for a board: ask for /pulse.'
+const MISSED =
+  'Asked for a board, and none came back. Pulse 0.4.0 or later writes one where this pane reads it: check it is installed and its Bash call allowed, then ask for /pulse.'
+const CUT = 'Asked for a board, but the turn ended before one came: open the pane again to ask again.'
+// How often an open pane looks for a board written since the record was: a
+// board printed mid-turn shows without waiting for the turn to end. Reading
+// only; nothing is ever sent on the clock's account.
+const POLL_MS = 3_000
 
 const prCache = atom({ plugin: 'pulse-live', key: 'prCache' } as const, {} as PrCache, {
   shape: 'pr-cache-1',
@@ -62,6 +76,9 @@ const isWorking = atom({ plugin: 'pulse-live', key: 'isWorking' } as const, fals
 const answered = atom({ plugin: 'pulse-live', key: 'answered' } as const, null as Answered | null, {
   shape: 'answered-1',
 })
+// What became of the ask for a board `/pulse-live` made, while the chat has
+// none: a line for the pane. None once a board is in the record.
+const asking = atom({ plugin: 'pulse-live', key: 'asking' } as const, null as string | null)
 
 /** A command's stdout, or undefined when it failed, timed out or is not there. */
 const run = async (
@@ -209,6 +226,10 @@ let writing: Promise<unknown> = Promise.resolve()
 // The chat that last ended in this process, whose record is closed: nothing
 // still on its way (a rewrite waiting on `gh`, say) is to open it again.
 let ended: string | undefined
+// Where the last record looked for its chat's board, for the open pane to look again.
+let boardAt: { sessionId: string; path: string } | undefined
+// True while the open pane looks for a board on the clock.
+let isWatching = false
 
 /**
  * Writes this chat's record, and answers with the chat, folder and branch it
@@ -285,13 +306,31 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
     git?.branch === undefined
       ? undefined
       : ((await read($, prCache))[keyOf(cwd, git.branch)]?.pr ?? undefined)
-  // The worktree's board is this chat's only when this chat wrote it: another
-  // chat's board, and the question on it, is not carried into this record.
+  // Inside a repository the skill keeps the board in the worktree's git
+  // directory; outside one, in a file of this chat's own under the home
+  // folder. A git too old to say where its directory is has neither.
+  const boardFile =
+    gitDir !== undefined
+      ? `${gitDir}/pulse.json`
+      : isRepo
+        ? undefined
+        : `${home}/.claude/pulse/boards/${sessionId}.json`
+  // The board is this chat's only when this chat wrote it: another chat's
+  // board, and the question on it, is not carried into this record.
   const written =
-    gitDir === undefined
-      ? undefined
-      : await $.fs.read(`${gitDir}/pulse.json`).then(boardOf, () => undefined)
+    boardFile === undefined ? undefined : await $.fs.read(boardFile).then(boardOf, () => undefined)
   const board = written?.sessionId === sessionId ? written : undefined
+  boardAt = boardFile === undefined ? undefined : { sessionId, path: boardFile }
+  // The pane as it actually stands: one the engine no longer has (closed by
+  // its mark, or gone with a /clear) is not up, and one it has but nobody
+  // sees is not on screen.
+  const up = await $.ui
+    .panes()
+    .then(panes => panes.find(one => one.id === PANE))
+    .catch(() => undefined)
+  if (up === undefined) await update($, view, () => 'closed' as const).catch(() => undefined)
+  const shown_ = await read($, view)
+  const pane: View = up !== undefined && up.isShown && up.isPlaced ? shown_ : 'closed'
   const [workspace, surface, socket] = await Promise.all([
     $.env.get('CMUX_WORKSPACE_ID'),
     $.env.get('CMUX_SURFACE_ID'),
@@ -324,6 +363,7 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
             },
           }),
     },
+    pane,
     ...(board === undefined ? {} : { board }),
   }
 
@@ -333,6 +373,8 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
   // Kept for the row and the pane first, which draw it whether or not the
   // disk takes the file.
   await update($, kept, () => pulse).catch(() => undefined)
+  // A board has come: there is nothing left to say about asking for one.
+  if (board !== undefined) await update($, asking, () => null).catch(() => undefined)
   // One plain write: this API has no rename to make it one step, so a reader
   // can meet the file part written and must keep its last good copy.
   await $.fs.write(file, `${JSON.stringify(pulse, null, 2)}\n`)
@@ -352,17 +394,28 @@ const queued = ($: EngineInterface, turn?: Auto['turn'], only?: string) => {
  * reader does not point at a surface the chat has left. The file as it
  * stands is all this reads, since the chat may already be another's.
  */
-const end = ($: EngineInterface, sessionId: string) => {
+const end = ($: EngineInterface, sessionId: string, isEnd = true) => {
   const next = writing.then(async () => {
     const [home, at] = await Promise.all([$.env.get('HOME'), $.clock.now()])
     if (home === undefined || home === '') return
     const file = `${home}/.claude/pulse/sessions/${sessionId}.json`
     const pulse = JSON.parse(await $.fs.read(file)) as PulseRecord
-    const { terminal: _, turnStartedAt: __, ...auto } = pulse.auto
     const now = new Date(at).toISOString()
+    // This mod alone turned off: the chat goes on, with no pane drawn for it.
+    if (!isEnd) {
+      await $.fs.write(file, `${JSON.stringify({ ...pulse, updatedAt: now, pane: 'closed' }, null, 2)}\n`)
+
+      return
+    }
+    const { terminal: _, turnStartedAt: __, ...auto } = pulse.auto
     // A turn cut off by the end did not answer.
     const turn = auto.turn === 'working' ? 'aborted' : auto.turn
-    const gone: PulseRecord = { ...pulse, updatedAt: now, auto: { ...auto, turn, endedAt: now } }
+    const gone: PulseRecord = {
+      ...pulse,
+      updatedAt: now,
+      pane: 'closed',
+      auto: { ...auto, turn, endedAt: now },
+    }
     await $.fs.write(file, `${JSON.stringify(gone, null, 2)}\n`)
   })
   writing = next.catch(() => undefined)
@@ -377,11 +430,76 @@ const end = ($: EngineInterface, sessionId: string) => {
  */
 const record = async ($: EngineInterface, turn?: Auto['turn']) => {
   const on = await queued($, turn)
+  // A pane still up for a chat that a /clear or a resume put in its place
+  // looks for that chat's board from its first turn.
+  if ((await read($, view)) !== 'closed') watch($)
   if (on?.branch === undefined) return
   const { sessionId, cwd, branch } = on
   void refresh($, cwd, branch)
     .then(isNew => (isNew ? queued($, undefined, sessionId) : undefined))
     .catch(() => undefined)
+}
+
+/**
+ * Sets how the pane stands and writes it into the record at once, so the
+ * pulse skill knows whether a board it writes is on screen. A pane that is
+ * up looks for a new board on the clock.
+ */
+const show = async ($: EngineInterface, next: View) => {
+  await update($, view, () => next)
+  await queued($).catch(() => undefined)
+  if (next !== 'closed') watch($)
+}
+
+/**
+ * While the pane is up, looks for a board written since the record was,
+ * every few seconds, and rewrites the record when one has come. It reads and
+ * never sends. It stops once the pane is not up or the chat is another.
+ */
+const watch = ($: EngineInterface) => {
+  if (isWatching) return
+  isWatching = true
+  const stop = () => {
+    isWatching = false
+  }
+  const tick = async () => {
+    const [shown, held, sessionId] = await Promise.all([read($, view), read($, kept), $.session.id()])
+    const at = boardAt
+    if (shown === 'closed' || sessionId === ended || held?.sessionId !== sessionId || at?.sessionId !== sessionId) {
+      return stop()
+    }
+    const written = await $.fs.read(at.path).then(boardOf, () => undefined)
+    const board = written?.sessionId === sessionId ? written : undefined
+    if (board !== undefined && JSON.stringify(board) !== JSON.stringify(held.board)) {
+      await queued($, undefined, sessionId)
+    }
+    $.clock.after(POLL_MS, () => void tick().catch(stop))
+  }
+  $.clock.after(POLL_MS, () => void tick().catch(stop))
+}
+
+/**
+ * True while a turn of the main conversation runs, by its own start and end.
+ * Never the engine's `busy`, which background agents keep up too, and an
+ * answer is not to wait on them.
+ */
+const isBusy = ($: EngineInterface) => read($, isWorking)
+
+/**
+ * Sends a prompt as the person's, with their act as its consent, and says
+ * whether the session took it. An engine from before a prompt could carry
+ * consent refuses the call; it then goes without, in their words. Throws when
+ * the engine refuses both.
+ */
+const submitAs = async ($: EngineInterface, text: string, consent: string) => {
+  const once = async (withConsent: boolean) => {
+    const args = { text, asUser: true, ...(withConsent ? { consent } : {}) }
+    const entered = await $.prompt.submit(args as Parameters<typeof $.prompt.submit>[0])
+
+    return entered.drop === undefined
+  }
+
+  return once(true).catch(() => once(false))
 }
 
 /**
@@ -395,10 +513,9 @@ const record = async ($: EngineInterface, turn?: Auto['turn']) => {
  * taken; a send that fails takes the mark off again.
  *
  * It goes with the person's act as its consent, so the turn it starts counts
- * as theirs. An engine from before a prompt could carry consent refuses the
- * call; the answer then goes without, as this plugin's prompt in their words.
- * From a command's own hook (`isHeld`) such an engine refuses any prompt,
- * which would wait on the command: there it goes once the hook has answered.
+ * as theirs (`submitAs`). From a command's own hook (`isHeld`) the engine
+ * refuses any prompt, which would wait on the command: there it goes once
+ * the hook has answered.
  */
 const send = async (
   $: EngineInterface,
@@ -441,7 +558,7 @@ const send = async (
   }
   const before = await sent()
   if (before !== undefined) return `Already sent: ${labelOf(before)}.`
-  if (await read($, isWorking)) return say('A turn is running: answer once it ends.')
+  if (await isBusy($)) return say('A turn is running: answer once it ends.')
 
   let isMine = false
   await update($, answered, was => {
@@ -459,25 +576,68 @@ const send = async (
 
     return note
   }
-  // True once the prompt has entered, false when a hook dropped it; throws
-  // when the engine refused the call.
-  const submit = async (consent?: string) => {
-    const args = { text: answer, asUser: true, ...(consent === undefined ? {} : { consent }) }
-    const entered = await $.prompt.submit(args as Parameters<typeof $.prompt.submit>[0])
+  const consent = `${act}, to answer "${labelOf(mine?.board?.needsYou?.question ?? '')}"`
+  const go = async () => ((await submitAs($, answer, consent).catch(() => false)) ? `sent: ${label}` : failed())
+  if (!isHeld) return go()
+  // A command's hook holds the turn a prompt would wait on, and the engine
+  // refuses one from there: it goes once the command has answered, if this
+  // is still the chat and no turn has started since.
+  $.clock.after(0, async () => {
+    if ((await $.session.id()) !== sessionId || (await isBusy($))) {
+      await update($, answered, () => ({ key, note: 'A turn started first: nothing sent.' }))
 
-    return entered.drop === undefined
-  }
-  const plain = async () => ((await submit().catch(() => false)) ? `sent: ${label}` : failed())
-  try {
-    return (await submit(`${act}, to answer "${labelOf(mine?.board?.needsYou?.question ?? '')}"`))
-      ? `sent: ${label}`
-      : failed()
-  } catch {
-    if (!isHeld) return plain()
-    $.clock.after(0, () => void plain())
+      return
+    }
+    await go()
+  })
 
-    return `sending: ${label}`
+  return `sending: ${label}`
+}
+
+/**
+ * Asks the model for a board, as the person's own prompt, when `/pulse-live`
+ * opens the pane on a chat that has a record and no board of its own. Says
+ * what it did: `asked`, `asking` (one is already out, and no turn has ended
+ * since), or `no`. Called only from the command, so the ask is the person's;
+ * never while a turn runs, never on the clock's own account. The engine
+ * refuses a prompt from a command's hook, so it goes once the command has
+ * answered, and only if this is still the chat, no turn has started and the
+ * pane is still up.
+ */
+const ask = async ($: EngineInterface): Promise<'asked' | 'asking' | 'no'> => {
+  const [held, sessionId, was] = await Promise.all([read($, kept), $.session.id(), read($, asking)])
+  if (held === null || held.sessionId !== sessionId || held.board !== undefined) return 'no'
+  // One ask out at a time: another only once a turn has ended since.
+  if (was === ASKING) return 'asking'
+  if (await isBusy($)) {
+    await update($, asking, () => BUSY)
+
+    return 'no'
   }
+  await update($, asking, () => ASKING)
+  $.clock.after(0, async () => {
+    const [now, shown] = await Promise.all([$.session.id(), read($, view)])
+    if (now !== sessionId || (await read($, asking)) !== ASKING) return
+    // Hidden before it went: nothing is asked for a pane nobody sees.
+    if (shown === 'closed') {
+      await update($, asking, () => null)
+
+      return
+    }
+    if (await isBusy($)) {
+      await update($, asking, () => BUSY)
+
+      return
+    }
+    const isTaken = await submitAs(
+      $,
+      ASK,
+      `Typed /${COMMAND}, which opens the pulse board and asks for one when the chat has none`,
+    ).catch(() => false)
+    if (!isTaken) await update($, asking, () => UNASKED)
+  })
+
+  return 'asked'
 }
 
 /** A span's style as a Text takes it, with nothing left `undefined`. */
@@ -514,6 +674,7 @@ export const register: Register = on => {
       .then(panes => panes.some(pane => pane.id === PANE))
       .catch(() => false)
     if (!isUp) await update($, view, () => 'closed' as const).catch(() => undefined)
+    else if ((await read($, view)) !== 'closed') watch($)
     // A turn's end missed while this mod was off would leave every answer
     // refused. An engine that says the session is not busy settles it; one
     // that does not say leaves what is kept.
@@ -521,6 +682,8 @@ export const register: Register = on => {
     if (state?.status === 'idle' || state?.status === 'waiting') {
       await update($, isWorking, () => false).catch(() => undefined)
     }
+    // The engine's `busy` is not read as a main turn: background agents keep
+    // it up too, and a flag set from it would hold every answer back.
     await record($)
 
     return started
@@ -536,8 +699,15 @@ export const register: Register = on => {
       await update($, kept, () => null)
       await update($, answered, () => null)
       await update($, isWorking, () => false)
+      await update($, asking, () => null)
     }
     if (ENDS.includes(e.reason)) await end($, e.sessionId)
+    // This mod alone turned off: its pane is drawn by nothing from now on.
+    else if (e.reason === 'unload') {
+      // Nothing draws the pane from now on, and nothing looks for boards.
+      await update($, view, () => 'closed' as const).catch(() => undefined)
+      await end($, e.sessionId, false).catch(() => undefined)
+    }
 
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -562,29 +732,44 @@ export const register: Register = on => {
     const up = (await $.ui.panes()).find(pane => pane.id === PANE)
     const isSeen = up !== undefined && up.isShown && up.isPlaced
     if (isSeen && (await read($, view)) !== 'compact') {
-      await update($, view, () => 'compact' as const)
+      await show($, 'compact')
 
       return { text: 'Pulse board minimized. /pulse-live hides it.' }
     }
     if (up !== undefined) await $.ui.close({ id: PANE })
     if (isSeen) {
-      await update($, view, () => 'closed' as const)
+      await show($, 'closed')
 
       return { text: 'Pulse board hidden.' }
     }
     const opened = await $.ui.open({ id: PANE, title: TITLE })
-    await update($, view, () => (opened.isPlaced ? 'full' : 'closed'))
+    await show($, opened.isPlaced ? 'full' : 'closed')
+    if (!opened.isPlaced) return { text: `Pulse board opened, but nothing draws it here yet: ${opened.reason}` }
+    // A pane with no board in it asks for one, so `/pulse` need not follow.
+    const asked = await ask($).catch(() => 'no' as const)
 
     return {
-      text: opened.isPlaced
-        ? 'Pulse board shown. /pulse-live minimizes it.'
-        : `Pulse board opened, but nothing draws it here yet: ${opened.reason}`,
+      text:
+        asked === 'asked'
+          ? 'Pulse board shown, and a board asked for. /pulse-live minimizes it.'
+          : asked === 'asking'
+            ? 'Pulse board shown; a board is already asked for. /pulse-live minimizes it.'
+            : 'Pulse board shown. /pulse-live minimizes it.',
     }
   }).catch(() => ({ text: 'Pulse board: that could not be done.' }))
 
   // The person's own close, by the pane's mark or its key: the row comes back.
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE) await update($, view, () => 'closed' as const)
+    if (e.id === PANE) await show($, 'closed')
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // The engine says the session has nothing running: no main turn is either,
+  // so a turn end this mod missed holds nothing back.
+  on('session.state', async ($, e, next) => {
+    const { status } = e as { status?: string }
+    if (status === 'idle' || status === 'waiting') await update($, isWorking, () => false)
 
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -612,6 +797,14 @@ export const register: Register = on => {
       return was.sent === undefined ? null : { key: was.key, sent: was.sent }
     })
     await record($, e.reason === 'answer' ? 'idle' : e.reason)
+    // The turn a board was asked for has ended with none in the record.
+    // A turn that kept a board from being asked for is over: the pane says so no longer.
+    const was = await read($, asking)
+    if (was === BUSY) await update($, asking, () => null)
+    // Ended with no board: blamed on pulse only when the turn answered.
+    if (was === ASKING && (await read($, kept))?.board === undefined) {
+      await update($, asking, () => (e.reason === 'answer' ? MISSED : CUT))
+    }
 
     return done
   }).catch(($, e, next) => next(e))
@@ -654,6 +847,7 @@ export const register: Register = on => {
     const held = await read($, kept)
     const isCompact = (await read($, view)) === 'compact'
     const was = (await read($, answered)) ?? undefined
+    const note = (await read($, asking)) ?? undefined
     const width = Math.max(NARROW, e.props.bodyColumns)
     const lines: Line[] =
       held === null
@@ -665,6 +859,7 @@ export const register: Register = on => {
               isCompact,
               isShort: e.props.placement === 'inline',
               ...(was === undefined ? {} : { answered: was }),
+              ...(note === undefined ? {} : { asking: note }),
             })
     // The question the buttons are drawn for: a press checks it is still the board's.
     const drawn = askedOf(held)
@@ -714,7 +909,7 @@ export const register: Register = on => {
                   hotkey="m"
                   plain
                   dimColor
-                  onPress={() => update($, view, now => (now === 'compact' ? 'full' : 'compact'))}
+                  onPress={async () => show($, (await read($, view)) === 'compact' ? 'full' : 'compact')}
                 />
               )}
             </Box>

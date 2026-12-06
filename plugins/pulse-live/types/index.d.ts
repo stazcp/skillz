@@ -4,7 +4,10 @@ export type Unit = { sym: string; ref?: string; url?: string; name: string; stat
 /** One row of the active unit's steps table. */
 export type Step = { name: string; sym: string; fact: string }
 
-/** What the pulse skill writes to `<git dir>/pulse.json`: the board as printed. */
+/**
+ * What the pulse skill writes to `<git dir>/pulse.json`, or outside a git
+ * repository to `~/.claude/pulse/boards/<session id>.json`: the board as printed.
+ */
 export type Board = {
   title: string
   units: Unit[]
@@ -56,6 +59,11 @@ export type PulseRecord = {
   /** When the record was written: when `auto` was read. */
   updatedAt: string
   auto: Auto
+  /**
+   * How the pulse-live pane stands for this chat: `full` or `compact` while it
+   * is on screen, `closed` otherwise, and once the chat or the mod has ended.
+   */
+  pane?: View
   board?: Board
 }
 
@@ -77,6 +85,8 @@ declare module 'claude-code' {
       isWorking: boolean
       /** The answer sent for the board's question, or why a press sent none. */
       answered: Shaped<{ key: string; sent?: string; note?: string } | null>
+      /** What became of the ask for a board `/pulse-live` made, while the chat has none. */
+      asking: string | null
     }
   }
 }
