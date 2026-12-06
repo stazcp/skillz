@@ -36,10 +36,10 @@ in for the mod's record, and its sandbox refuses the board write that line
 depends on. `plugins/pulse/tests/board-command.sh` covers it instead: it runs
 the board command exactly as the skill has it, under bash and zsh, and checks
 where it writes and that it prints `pane` only when the board was written and
-the record says the pane is on screen. fieldmanual needs `--allow-tools Write Edit Bash`: Bash
+the record says the pane is on screen. codemap needs `--allow-tools Write Edit Bash`: Bash
 to run its script and git against the fixture repo, Write and Edit for the
 doc pages; its script also has unit tests, `python3 -m unittest discover -s
-plugins/fieldmanual/tests`.
+plugins/codemap/tests`.
 
 `scripts/eval-changed.sh` runs the suites of the plugins changed against
 `origin/main` (committed and uncommitted), with those grants, in cheap mode
