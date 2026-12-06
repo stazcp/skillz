@@ -254,6 +254,12 @@ areas/<name>.md`), so a page you did not re-check keeps its old stamp. When the 
 last commit your branch shares with it: a squash merge throws a branch's own
 commits away, and an update needs a commit that still exists to diff from.
 
+Some sandboxes let a shell command read the repo but not write to it. Then
+`stamp` exits 3, names the pages it could not write and prints the two
+frontmatter lines it would have written. Put those lines, exactly as
+printed, into each named page's frontmatter with your file edit tool, then
+run `check`. Never write a stamp the script did not print.
+
 `check` must exit 0. Fix every error by opening the file it names: a missing
 path or symbol means the sentence was wrong, so correct the sentence; never
 delete the evidence to make the error go away. Treat a diagram warning as an
@@ -358,4 +364,6 @@ For another CI system, give the user the one command and let them place it.
 
 The script runs `git` read-only and writes only inside the docs folder (and
 only for `stamp`). If a command is denied, name it and give the user the
-exact line to run; do not look for another way to do the same thing.
+exact line to run; do not look for another way to do the same thing. The
+one exception is a refused `stamp` write: the script prints the lines to
+add for that case (see [Stamp and check](#6-stamp-and-check)).

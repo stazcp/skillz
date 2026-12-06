@@ -1037,6 +1037,7 @@ def stamp(root, docs, only=()):
         return 1
     commit = stamp_commit(root)
     lines = [f"checked_commit: {commit}", f"checked_date: {datetime.date.today().isoformat()}"]
+    refused = []
     for page in pages:
         path = root / page
         text = path.read_text(encoding="utf-8")
@@ -1054,7 +1055,11 @@ def stamp(root, docs, only=()):
             text = "---\n" + "\n".join(list(new.values()) + body) + "\n---\n" + text[m.end():]
         else:
             text = "---\n" + "\n".join(lines) + "\n---\n\n" + text.lstrip("\n")
-        path.write_text(text, encoding="utf-8")
+        try:
+            path.write_text(text, encoding="utf-8")
+        except OSError as e:
+            refused.append(page)
+            print(f"fieldmanual stamp: could not write {page}: {e.strerror or e}", file=sys.stderr)
     head = (run_git(root, "rev-parse", "HEAD") or "").strip()
     note = ""
     if commit != "none" and head and commit != head:
@@ -1062,6 +1067,14 @@ def stamp(root, docs, only=()):
     dirty = run_git(root, "status", "--porcelain", "--", ".", f":(exclude){docs}")
     if dirty and dirty.strip():
         note += "; the working tree has uncommitted code changes the stamp does not cover"
+    if refused:
+        # a sandbox that lets the shell read the repo but not write to it: the
+        # values are still the script's, so the pages can take them by hand
+        print(f"stamped {len(pages) - len(refused)} of {len(pages)} pages under {docs}/ at {commit[:10]}{note}")
+        print("could not write " + ", ".join(refused) + ". Add these two lines, exactly, to the "
+              "frontmatter of each (replacing any checked_commit / checked_date already there):\n")
+        print("\n".join(lines) + "\n")
+        return 3
     print(f"stamped {len(pages)} pages under {docs}/ at {commit[:10]}{note}")
     return 0
 

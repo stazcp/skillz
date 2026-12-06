@@ -672,6 +672,30 @@ class StampTest(Base):
         self.assertEqual(p.returncode, 1)
         self.assertIn("no such page", p.stderr)
 
+    def test_refused_write_prints_the_stamp_to_add_and_keeps_the_page(self):
+        # some sandboxes let a shell command read the repo but not write to it
+        self.docs(stamp=None)
+        head = self.commit("init")
+        before = self.readme()
+        real_write = Path.write_text
+
+        def refuse_readme(path, *a, **k):
+            if path.name == "README.md":
+                raise PermissionError(13, "Operation not permitted")
+            return real_write(path, *a, **k)
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(Path, "write_text", refuse_readme), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fm.stamp(self.root, DOCS, [])
+        self.assertEqual(code, 3)
+        self.assertEqual(self.readme(), before)
+        self.assertEqual(fm.read_stamp(self.root, f"{DOCS}/architecture.md"), (head, self.today))
+        self.assertIn(f"{DOCS}/README.md", out.getvalue())
+        self.assertIn(f"checked_commit: {head}\n", out.getvalue())
+        self.assertIn(f"checked_date: {self.today}\n", out.getvalue())
+        self.assertNotIn(f"{DOCS}/architecture.md", out.getvalue().split("could not write", 1)[-1])
+
     def test_outside_git_records_none(self):
         loose = self.tmp / "loose"
         self.page("README.md", "# Widgets\n", stamp=None, root=loose)
