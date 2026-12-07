@@ -109,8 +109,8 @@ that file.
 
 ```sh
 id="${CLAUDE_CODE_SESSION_ID:-}"; case "$id" in *[!A-Za-z0-9_-]*) id= ;; esac
-t="${TMPDIR:-/tmp}"; t="${t%/}"
-[ -n "$id" ] && mkdir -p "$t/pulse" && f="$t/pulse/$id.json" && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$f" <<'PULSE' && echo "pulse-board: $f" && r="$HOME/.claude/pulse/sessions/$id.json" && grep -Eq '"pane": *"(full|compact)"' "$r" 2>/dev/null && ! grep -q '"endedAt"' "$r" && echo pane; :
+d="${TMPDIR:-}"; d="${d%/}"; if [ -n "$d" ]; then d="$d/pulse"; else d="/tmp/pulse-$(id -u)"; fi
+[ -n "$id" ] && { [ -d "$d" ] || mkdir -m 700 "$d"; } && [ ! -h "$d" ] && [ -O "$d" ] && case "$(ls -ld "$d")" in drwx------[!+]*) ;; *) false ;; esac && f="$d/$id.json" && n=$(mktemp "$d/.board.XXXXXX") && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$n" <<'PULSE' && mv -f "$n" "$f" && echo "pulse-board: $f" && r="$HOME/.claude/pulse/sessions/$id.json" && grep -Eq '"pane": *"(full|compact)"' "$r" 2>/dev/null && ! grep -q '"endedAt"' "$r" && echo pane; :
 {"v":1,"sessionId":"__SESSION__","title":"Checkout rework","writtenAt":"__NOW__",
  "units":[{"sym":"◆","ref":"#81","url":"https://github.com/acme/shop/pull/81","name":"CSV export","state":"needs you"},
           {"sym":"·","ref":"#82","url":"https://github.com/acme/shop/pull/82","name":"PDF export","state":"queued"},
@@ -140,10 +140,17 @@ PULSE
   line, 40 characters at most (20 in a script written wide, such as Chinese
   or Japanese), and none starts with `/`, `!` or `#`.
 - **Only that one place.** The path is `pulse/<this chat's id>.json` under
-  `$TMPDIR` (`/tmp` when it is unset), so each chat keeps its own board and
-  nothing is ever committed; with no chat id the command writes nothing.
-  Never write the file anywhere else: not into the working tree, the git
-  directory or `~/.claude`, which the sandbox protects.
+  `$TMPDIR`, or `/tmp/pulse-<your user id>/<this chat's id>.json` when it is
+  unset, so each chat keeps its own board and nothing is ever committed; with
+  no chat id the command writes nothing. Never write the file anywhere else:
+  not into the working tree, the git directory or `~/.claude`, which the
+  sandbox protects.
+- **A folder no one else can touch.** The command makes the folder with
+  mode 700 and writes only into a folder that is yours, not a link, and open
+  to no one else; a folder that fails any of those (another user made it
+  first, say) gets nothing written, and you leave it alone. It writes a new
+  file and moves it into place, so a link left where the board goes is
+  replaced, never followed.
 - **Run it as it is.** Its first line of output, `pulse-board: <path>`, is
   where it wrote, and the pulse-live mod reads the board from there: the
   mod's own temporary folder is not the sandbox's. Keep the command whole,

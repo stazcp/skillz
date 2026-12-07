@@ -87,6 +87,14 @@ export type World = {
    */
   isTmp?: boolean
   tmp?: string
+  /** Where pulse 0.6.0's call says it wrote, when not `tmpOf`: `/tmp/pulse-<uid>/…` with no `$TMPDIR`. */
+  tmpAt?: string
+  /** The board's folder as `ls -ldn` shows it; a folder only the person can use, theirs, by default. */
+  tmpDir?: { mode?: string; uid?: number }
+  /** The board file as `ls -ldn` and `$.fs.stat` show it; a plain file of the person's own by default. */
+  tmpFile?: { mode?: string; uid?: number; isLink?: boolean }
+  /** What `id -u` answers: the person's user id. */
+  uid?: number
   /** What a pulse 0.6.0 call prints in place of its own `pulse-board:` line. */
   printed?: string
   /** What the engine's `$.session.usage()` answers; absent for an engine with no such call. */
@@ -223,13 +231,49 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
     await says(said)
   }
   const read: string[] = []
+  // Where this chat's board is under tmp, and its folder.
+  const tmpAtOf = () => world.tmpAt ?? tmpOf(world.sessionId ?? SESSION)
+  const UID = 501
+  const fileOf = () => ({ mode: '-rw-------', uid: world.uid ?? UID, isLink: false, ...world.tmpFile })
+  const dirOf = () => ({ mode: 'drwx------', uid: world.uid ?? UID, ...world.tmpDir })
+  /** `ls -ldn` of one path: the folder or the file under tmp, else none. */
+  const lsOf = (path: string) => {
+    const at = tmpAtOf()
+    if (world.isTmp !== true) return undefined
+    if (path === at.slice(0, at.lastIndexOf('/'))) {
+      const { mode, uid } = dirOf()
+
+      return `${mode}  3 ${uid}  20  96 Jan  1 12:00 ${path}`
+    }
+    if (path !== at || world.tmp === undefined) return undefined
+    const { mode, uid, isLink } = fileOf()
+
+    return isLink
+      ? `lrwxr-xr-x  1 ${uid}  20  20 Jan  1 12:00 ${path} -> ${HOME}/.zshrc`
+      : `${mode}  1 ${uid}  20  ${world.tmp.length} Jan  1 12:00 ${path}`
+  }
+  on('fs.stat', (_, e) => {
+    if (e.path !== tmpAtOf() || world.tmp === undefined) return { deny: 'ENOENT' }
+    const file = fileOf()
+
+    return {
+      value: {
+        kind: 'file',
+        size: world.tmp.length,
+        mtimeMs: NOON,
+        isLink: file.isLink,
+        // A new file, or the same one changed, is a new version.
+        version: 1 + [...JSON.stringify([world.tmp, file])].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 1e9, 0),
+      },
+    } as never
+  })
   on('fs.read', (_, e) => {
     read.push(e.path)
     const sessionId = world.sessionId ?? SESSION
     const loose = LOOSE.replace(SESSION, sessionId)
     const own = `${GIT_DIR}/pulse/${sessionId}.json`
     const text =
-      e.path === tmpOf(sessionId)
+      e.path === tmpAtOf()
         ? world.tmp
         : e.path === own
         ? world.board
@@ -254,7 +298,7 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
       world.next = undefined
       // Pulse 0.6.0 says where it wrote the board.
       if (isTmp) {
-        const stdout = world.printed ?? `pulse-board: ${tmpOf(world.sessionId ?? SESSION)}\n`
+        const stdout = world.printed ?? `pulse-board: ${tmpAtOf()}\n`
 
         return { result: { stdout, stderr: '' } } as never
       }
@@ -280,6 +324,14 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
       },
     })
     const [program, ...args] = e.argv
+    if (program === 'id' && args.join(' ') === '-u') return said(`${world.uid ?? UID}\n`)
+    if (program === 'ls' && args[0] === '-ldn' && args[1] === '--') {
+      const lines = args.slice(2).map(lsOf)
+      // Like ls: every path it could list, and a failure when one is missing.
+      const listed = lines.filter(line => line !== undefined)
+
+      return lines.length > 0 && listed.length === lines.length ? said(`${listed.join('\n')}\n`) : said(undefined)
+    }
     if (e.init?.cwd !== CWD) return said(undefined)
     if (program === 'grep') {
       const lines = (world.names ?? []).map(customTitle =>

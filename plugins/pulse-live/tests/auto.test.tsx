@@ -178,3 +178,17 @@ test("the person's own /orc:orc opens the pane, with skill.prompt never heard", 
   expect([...panes]).toEqual(['pulse-live'])
   expect(pulse().pane).toBe('full')
 })
+
+test('a /orc:orc the person did not send opens nothing', async ($, on) => {
+  const { clock, panes } = host($, on, REPO)
+  await $.session.start(START)
+  for (const [origin, isMeta] of [
+    [{ kind: 'plugin', name: 'other' }, undefined],
+    [{ kind: 'peer' }, undefined],
+    [undefined, true],
+  ] as const) {
+    await $.prompt.submit({ text: '/orc:orc', command: { name: 'orc:orc', args: '' }, origin, isMeta, wait: false } as never)
+  }
+  await clock.settle()
+  expect([...panes]).toEqual([])
+})

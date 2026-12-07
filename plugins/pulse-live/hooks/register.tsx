@@ -72,6 +72,9 @@ const PULSE_CALL = /<<-?\s*['"]?PULSE\b/
 // write. This mod's `$TMPDIR` is not the sandbox's, so the path is taken from
 // what the call printed, never worked out here.
 const BOARD_LINE = /^pulse-board: (\/[^\n]*)$/m
+// The folder a board is printed in: `pulse` under a `$TMPDIR`, or with none
+// `/tmp/pulse-<user id>`.
+const BOARD_DIR = /^(\/.+\/pulse|\/tmp\/pulse-\d+)$/
 // The tools whose calls are watched: the pulse skill's Bash, what a subagent
 // writes a file with, and the Skill tool, which loads orc's skill. A hook that
 // may hear a tool turns off, for that tool, a web fetch's or search's move to
@@ -317,12 +320,14 @@ const boardOf = (json: string): Board | undefined => {
 const basename = (path: string) => path.replace(/\/+$/, '').split('/').at(-1) ?? path
 
 /**
- * Where a chat's board is read from. First the file pulse 0.6.0 said it
- * wrote, under its `$TMPDIR`, once a call of it has said so. Then where a
- * pulse before 0.6.0 kept it: inside a repository, a file of the chat's own
- * in the worktree's git directory, beside the one a pulse before 0.5.0
- * shared per worktree; outside one, a file of the chat's own under the home
- * folder. A git too old to say where its directory is has neither of those.
+ * Where a chat's board is read from. The file pulse 0.6.0 said it wrote,
+ * under its `$TMPDIR`, once a call of it has said so, and then that file
+ * alone: a board an older pulse left is not this chat's board once that file
+ * is gone. Until then, where a pulse before 0.6.0 kept it: inside a
+ * repository, a file of the chat's own in the worktree's git directory,
+ * beside the one a pulse before 0.5.0 shared per worktree; outside one, a
+ * file of the chat's own under the home folder. A git too old to say where
+ * its directory is has neither of those.
  */
 const pathsOf = (
   sessionId: string,
@@ -330,16 +335,16 @@ const pathsOf = (
   gitDir: string | undefined,
   isRepo: boolean,
   printed: string | undefined,
-) => [
-  ...(printed === undefined ? [] : [printed]),
-  ...(gitDir !== undefined
-    ? SAFE_ID.test(sessionId)
-      ? [`${gitDir}/pulse/${sessionId}.json`, `${gitDir}/pulse.json`]
-      : []
-    : isRepo
-      ? []
-      : [`${home}/.claude/pulse/boards/${sessionId}.json`]),
-]
+) =>
+  printed !== undefined
+    ? [printed]
+    : gitDir !== undefined
+      ? SAFE_ID.test(sessionId)
+        ? [`${gitDir}/pulse/${sessionId}.json`, `${gitDir}/pulse.json`]
+        : []
+      : isRepo
+        ? []
+        : [`${home}/.claude/pulse/boards/${sessionId}.json`]
 
 /** The two lines of `git rev-parse`: this worktree's git directory and the shared one, absolute only. */
 const gitDirsOf = async ($: EngineInterface, cwd: string) => {
@@ -375,13 +380,17 @@ const boardAtOf = async ($: EngineInterface, sessionId: string) => {
 const learn = (sessionId: string, path: string) => {
   learned = { sessionId, path }
   if (boardAt?.sessionId === sessionId) {
-    boardAt = { sessionId, paths: [path, ...boardAt.paths.filter(one => one !== path)] }
+    boardAt = { sessionId, paths: [path] }
   }
 }
 
-/** The text of the first of a chat's board files there is; undefined when none is. */
+/**
+ * The text of the first of a chat's board files there is; undefined when none
+ * is. A file a pulse call printed is read only while `isOwnBoard` holds.
+ */
 const textOf = async ($: EngineInterface, paths: readonly string[]) => {
   for (const path of paths) {
+    if (printedPaths.has(path) && !(await isOwnBoard($, path))) continue
     const text = await $.fs.read(path).catch(() => undefined)
     if (text !== undefined) return text
   }
@@ -390,24 +399,74 @@ const textOf = async ($: EngineInterface, paths: readonly string[]) => {
 }
 
 /**
- * Whether a path is one pulse writes this chat's board to under a `$TMPDIR`:
- * absolute, `pulse/<this chat's id>.json`, nothing that climbs out, nothing
- * that is not printable.
+ * Whether a path is one pulse writes this chat's board to: absolute,
+ * `pulse/<this chat's id>.json` under a `$TMPDIR` or, with none,
+ * `/tmp/pulse-<a user id>/<this chat's id>.json`, nothing that climbs out, nothing
+ * that is not printable. Whose it is, `isOwnBoard` says.
  */
 const isBoardPath = (path: unknown, sessionId: string): path is string =>
   isText(path) &&
   SAFE_ID.test(sessionId) &&
   path.startsWith('/') &&
-  path.endsWith(`/pulse/${sessionId}.json`) &&
+  BOARD_DIR.test(path.slice(0, -`/${sessionId}.json`.length)) &&
+  path.endsWith(`/${sessionId}.json`) &&
   !path.split('/').includes('..') &&
   !/[\u0000-\u001f\u007f]/.test(path)
+
+/** This user's id, from `id -u`; asked once per process. Undefined when it cannot be told. */
+const uidOf = async ($: EngineInterface) => {
+  uid ??= run($, ['id', '-u'], { cwd: '/', timeoutMs: GIT_MS }).then(out =>
+    out !== undefined && /^\d+\n?$/.test(out) ? Number(out) : undefined,
+  )
+  const known = await uid
+  if (known === undefined) uid = undefined
+
+  return known
+}
+
+/**
+ * Whether a board file a pulse call printed is this user's own to read, from
+ * where no one else could have put it: the file itself (looked at without
+ * following it) a plain file and not a link, and as `ls -ldn` shows the two,
+ * the file this user's, its folder this user's, a folder and not a link, and
+ * open to no one else (`drwx------`, no access list). A `/tmp` folder shared
+ * by every user fails, so a board another user planted or swapped is never
+ * read. `ls` is asked again only when the file has changed.
+ */
+const isOwnBoard = async ($: EngineInterface, path: string) => {
+  const stat = await $.fs.stat(path).catch(() => undefined)
+  if (stat === undefined || stat.isLink || stat.kind !== 'file') return false
+  const key = `${path}\n${stat.version}`
+  if (ownBoard === key) return true
+  const me = await uidOf($)
+  const dir = path.slice(0, path.lastIndexOf('/'))
+  const named = /^\/tmp\/pulse-(\d+)$/.exec(dir)?.[1]
+  if (me === undefined || (named !== undefined && Number(named) !== me)) return false
+  const listed = await run($, ['ls', '-ldn', '--', dir, path], { cwd: '/', timeoutMs: GIT_MS })
+  const lines = (listed ?? '').split('\n')
+  const fieldsOf = (name: string) => lines.find(line => line.endsWith(` ${name}`))?.split(/\s+/)
+  const [dirMode, , dirUid] = fieldsOf(dir) ?? []
+  const [fileMode, , fileUid] = fieldsOf(path) ?? []
+  const isOwn =
+    dirMode !== undefined &&
+    fileMode !== undefined &&
+    /^drwx------[.@]?$/.test(dirMode) &&
+    fileMode.startsWith('-') &&
+    Number(dirUid) === me &&
+    Number(fileUid) === me
+  if (isOwn) ownBoard = key
+
+  return isOwn
+}
 
 /** The board file a pulse Bash call says it wrote, from what `next(e)` gave back; undefined for none. */
 const printedOf = (done: unknown, sessionId: string) => {
   const { stdout } = ((done as { result?: unknown } | undefined)?.result ?? {}) as { stdout?: unknown }
   const path = isText(stdout) ? BOARD_LINE.exec(stdout)?.[1] : undefined
+  if (!isBoardPath(path, sessionId)) return undefined
+  printedPaths.add(path)
 
-  return isBoardPath(path, sessionId) ? path : undefined
+  return path
 }
 
 /**
@@ -420,7 +479,9 @@ const learnedOf = async ($: EngineInterface, sessionId: string, home: string) =>
       .read(recordOf(home, sessionId))
       .then(text => (JSON.parse(text) as Partial<PulseRecord>).boardPath)
       .catch(() => undefined)
-    learned = { sessionId, ...(isBoardPath(path, sessionId) ? { path } : {}) }
+    const isPath = isBoardPath(path, sessionId)
+    if (isPath) printedPaths.add(path)
+    learned = { sessionId, ...(isPath ? { path } : {}) }
   }
 
   return learned.path
@@ -512,6 +573,12 @@ let boardAt: { sessionId: string; paths: string[] } | undefined
 // The board file the chat's main conversation last said it wrote, under its
 // own `$TMPDIR`; looked for once per chat, so `path` absent is none yet.
 let learned: { sessionId: string; path?: string } | undefined
+// Every board file a pulse call printed: read only once `isOwnBoard` says so.
+const printedPaths = new Set<string>()
+// The file and version `isOwnBoard` last passed, so `ls` is not asked each read.
+let ownBoard: string | undefined
+// This user's id, as `id -u` says.
+let uid: Promise<number | undefined> | undefined
 // Subagent tool calls watched now, and how many have started: a main pulse
 // call that any of them overlapped vouches for nothing.
 let subCalls = 0
@@ -1103,14 +1170,16 @@ export const register: Register = on => {
   // board's question: a typed answer is an answer too. Not a notice the
   // session got (an agent done, a timer), and not `/pulse-live` itself.
   on('prompt.submit', async ($, e, next) => {
-    if (isTheirs(e.origin, (e as { isMeta?: unknown }).isMeta) && e.command?.name !== COMMAND) {
+    const isPerson = isTheirs(e.origin, (e as { isMeta?: unknown }).isMeta)
+    if (isPerson && e.command?.name !== COMMAND) {
       await prompt($).catch(() => undefined)
       // The record on disk too, for a prompt that starts no turn of its own.
       void queued($).catch(() => undefined)
     }
     const done = await next(e)
     // The person's own `/orc:orc`, heard whether or not `skill.prompt` is.
-    if (e.command !== undefined && isOrcSkill(e.command.name) && (done as { drop?: unknown }).drop === undefined) {
+    const isOrc = e.command !== undefined && isOrcSkill(e.command.name)
+    if (isPerson && isOrc && (done as { drop?: unknown }).drop === undefined) {
       await orcLoaded($)
     }
 
@@ -1151,14 +1220,13 @@ export const register: Register = on => {
     ])
     const at = sessionId === undefined ? undefined : await boardAtOf($, sessionId).catch(() => undefined)
     if (sessionId === undefined || since === undefined || at === undefined) return next(e)
-    // A subagent's call that is not pulse's can only be told by the files
-    // already known; with none, there is nothing to look at.
-    if (isSub && !isBash && at.paths.length === 0) return next(e)
     const look = () => textOf($, at.paths).catch(() => undefined)
     // The board a call left: the file it said it wrote, else the first known.
     // One it said it wrote is changed by it, whatever was there before.
     const left = async (done: unknown, before: string | undefined) => {
-      const printed = isBash ? printedOf(done, sessionId) : undefined
+      const said = isBash ? printedOf(done, sessionId) : undefined
+      // A file that is not this user's own to read is as good as none said.
+      const printed = said !== undefined && (await isOwnBoard($, said).catch(() => false)) ? said : undefined
       const after = printed === undefined ? await look() : await textOf($, [printed]).catch(() => undefined)
 
       return { printed, after, isChanged: after !== undefined && (printed !== undefined || after !== before) }

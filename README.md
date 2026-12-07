@@ -291,8 +291,10 @@ and detail only when you ask for a row.
 
 It also keeps the board in a file, stamped with the chat that wrote it, so
 other tools can show it, one file per chat: `pulse/<session id>.json` under
-`$TMPDIR`, which the sandbox always lets it write (never committed, and never
-in `.git` or `~/.claude`, which the sandbox protects). Only the main conversation
+`$TMPDIR` (`/tmp/pulse-<user id>/` with none), which the sandbox always lets
+it write (never committed, and never in `.git` or `~/.claude`, which the
+sandbox protects). The folder is made for you alone (mode 700), and a folder
+someone else could reach into gets nothing written. Only the main conversation
 writes it, never a subagent. That write is one Bash command:
 a session that asks before running Bash asks for it too, and when it is
 refused pulse prints the board and skips the file. While

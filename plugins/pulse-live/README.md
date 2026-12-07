@@ -286,14 +286,22 @@ looking once the pane is hidden.
 ```
 
 - `board` is what the [pulse](../pulse) skill last wrote to this chat's own
-  `pulse/<session id>.json` under its `$TMPDIR` (pulse 0.6.0 on: the sandbox
+  `pulse/<session id>.json` under its `$TMPDIR`, or with no `$TMPDIR`
+  `/tmp/pulse-<user id>/<session id>.json` (pulse 0.6.0 on: the sandbox
   protects most of `.git` and `~/.claude`, and always lets that folder be
   written), held to the shape above, and only when this chat wrote it. This
   mod's `$TMPDIR` is not the sandbox's, so pulse's call prints where it
   wrote (`pulse-board: <path>`) and the mod takes the path from the main
   conversation's call, never a subagent's, and only when it is absolute and
-  ends in `pulse/<this chat's id>.json`. Until a call has said so, and as a
-  fallback, it reads where an older pulse wrote: `pulse/<session id>.json`
+  ends in `pulse/<this chat's id>.json` or is `/tmp/pulse-<your user id>/<this
+  chat's id>.json`. Before every read of that file it checks no other user
+  could have put it there: the file is a plain file of yours and not a link,
+  and its folder is yours, not a link, and open to no one else (`drwx------`
+  as `ls -ldn` shows it, with no `+` access list). A board that fails is
+  not read, so a shared `/tmp` folder another user made first shows
+  nothing. Once a call has said where, that file is the only one read: an
+  older board is never shown in its place. Until then, it reads where an
+  older pulse wrote: `pulse/<session id>.json`
   in this worktree's git directory (or, from a pulse before 0.5.0, the
   `pulse.json` there that the worktree's chats shared, read only when this
   chat has no file of its own), or outside git
