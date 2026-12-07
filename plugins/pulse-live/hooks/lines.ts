@@ -10,10 +10,17 @@ export type Choice = { index: number; label: string }
 
 /**
  * One line of the pane. A line that wraps is drawn whole; any other is cut
- * at the edge. The head line is where the pane's own control sits, and a
- * line of choices is drawn as buttons.
+ * at the edge. The head line is drawn on a band of its own, where the pane's
+ * own control sits; a line of choices is drawn as buttons; and a callout is
+ * lines of its own in a frame, which stand out from the rest.
  */
-export type Line = { spans: Span[]; isWrapped?: true; isHead?: true; choices?: Choice[] }
+export type Line = {
+  spans: Span[]
+  isWrapped?: true
+  isHead?: true
+  choices?: Choice[]
+  callout?: Line[]
+}
 
 /** What became of the board's question: the answer sent for it, or why none was. */
 export type Answered = { key: string; sent?: string; note?: string }
@@ -45,6 +52,11 @@ const NO_BOARD = 'No board: pulse writes one when asked for /pulse.'
 // A context window this full is drawn in the warning colour, and this full in the error one.
 const FILLING = 80
 const FULL = 95
+// The cells of the pane's context meter, `▰▰▱▱▱▱▱▱`.
+const METER = 8
+// What parts the pane's facts, and what draws a section's rule.
+const SEGMENT = ' │ '
+const RULE = '─'
 // The board's symbols in the order the row counts them, each in a theme
 // colour so the drawing follows the person's theme.
 const SYMBOLS: readonly (readonly [string, Color | undefined])[] = [
@@ -217,17 +229,47 @@ const factsOf = (auto: Auto, isWorking: boolean | undefined, isFull: boolean): S
  * the engine's estimate, and says so. Whatever the record does not have is
  * left out.
  */
-const usageSpans = (usage: Usage | undefined): Span[][] => {
+const usageSpans = (usage: Usage | undefined, isMetered = false): Span[][] => {
   const { contextPercent: percent, costUsd: usd } = usage ?? {}
   const color: Color | undefined =
     percent === undefined ? undefined : percent >= FULL ? 'error' : percent >= FILLING ? 'warning' : undefined
   const dollars = usd === undefined ? '' : usd < 100 ? usd.toFixed(2) : String(Math.round(usd))
+  const hue = color === undefined ? {} : { color }
 
   return [
-    ...(percent === undefined ? [] : [[{ text: `ctx ${percent}%`, ...(color === undefined ? {} : { color }) }]]),
+    ...(percent === undefined
+      ? []
+      : isMetered
+        ? [meterOf(percent, color)]
+        : [[{ text: `ctx ${percent}%`, ...hue }]]),
     ...(usd === undefined ? [] : [[{ text: `~$${dollars}`, isDim: true as const }]]),
   ]
 }
+
+/**
+ * The context fill as a meter, `ctx ▰▰▱▱▱▱▱▱ 15%`: a fill under the warning
+ * line is drawn green, and past it in the warning or error colour, as the
+ * figure is. Any fill at all shows one cell.
+ */
+const meterOf = (percent: number, color: Color | undefined): Span[] => {
+  const filled = Math.min(METER, Math.max(percent > 0 ? 1 : 0, Math.round((percent / 100) * METER)))
+
+  return [
+    { text: 'ctx ', isDim: true },
+    { text: '▰'.repeat(filled), color: color ?? 'success' },
+    { text: '▱'.repeat(METER - filled), isDim: true },
+    { text: ` ${percent}%`, ...(color === undefined ? {} : { color }) },
+  ]
+}
+
+/** A section's rule across the pane, its label at the left: `─ Queue ──────`. */
+const ruleOf = (label: string, width: number): Line => ({
+  spans: [
+    { text: `${RULE} `, color: 'subtle' },
+    { text: label, isDim: true, isBold: true },
+    { text: ` ${RULE.repeat(Math.max(0, width - sized(label) - 3))}`, color: 'subtle' },
+  ],
+})
 
 const joined = (groups: readonly Span[][], between: Span) =>
   groups.flatMap((group, i) => (i === 0 ? group : [between, ...group]))
@@ -474,15 +516,20 @@ export const paneOf = (
     headOf(held),
     ...(title === '' ? [] : [{ text: `${GAP}${title}`, isBold: true as const }]),
   ]
-  // A pane is not told whether a turn is running.
-  const facts = joined(
-    [
-      ...factsOf(auto, undefined, true),
-      ...(age === undefined ? [] : [[{ text: `board ${age}`, isDim: true as const }]]),
-      ...usageSpans(held.usage),
-    ],
-    { text: ' · ', isDim: true },
-  )
+  // A pane is not told whether a turn is running. Its facts are segments of
+  // one strip, the context fill a meter where the strip has room for it on
+  // one line, else the figure alone.
+  const stripOf = (isMetered: boolean) =>
+    joined(
+      [
+        ...factsOf(auto, undefined, true),
+        ...(age === undefined ? [] : [[{ text: `board ${age}`, isDim: true as const }]]),
+        ...usageSpans(held.usage, isMetered),
+      ],
+      { text: SEGMENT, isDim: true },
+    )
+  const metered = stripOf(true)
+  const facts = metered.reduce((cells, span) => cells + sized(span.text), 0) <= width ? metered : stripOf(false)
   const factLine: Line[] = facts.length === 0 ? [] : [{ spans: facts, isWrapped: true }]
   if (board === undefined) {
     return [
@@ -520,13 +567,15 @@ export const paneOf = (
     ]
   }
   // Where rows are scarce the parts follow one another with no line between.
-  const gap = isShort ? [] : [blank]
+  // Beside the transcript each table has a labelled rule over it, and the
+  // question is a callout, framed so it stands out.
+  const rule = (label: string) => (isShort ? [] : [ruleOf(label, width)])
 
   return [
     { spans: head, isHead: true },
     ...factLine,
-    ...(board.units.length === 0 ? [] : [...gap, ...unitsOf(board.units, width, isShort)]),
-    ...(board.steps.length === 0 ? [] : [...gap, ...stepsOf(board.steps, width, isShort)]),
-    ...(asked.length === 0 ? [] : [...gap, ...asked]),
+    ...(board.units.length === 0 ? [] : [...rule('Queue'), ...unitsOf(board.units, width, isShort)]),
+    ...(board.steps.length === 0 ? [] : [...rule('Steps'), ...stepsOf(board.steps, width, isShort)]),
+    ...(asked.length === 0 ? [] : isShort ? asked : [{ spans: [], callout: asked }]),
   ]
 }

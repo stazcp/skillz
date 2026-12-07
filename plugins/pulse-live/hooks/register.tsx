@@ -36,6 +36,12 @@ const NARROW = 20
 // the narrowest pane that has the room for one.
 const CONTROL = 13
 const ROOMY = 40
+// The band the pane's head sits on: the theme's own fill for the person's
+// prompts, a quiet one that each theme, light or dark, keeps its text
+// readable on. A surface that has no such colour draws its own.
+const BAND = 'userMessageBackground'
+// The cells a callout's frame and padding take across.
+const FRAME = 4
 // The most answers that get a digit to press them by.
 const DIGITS = 9
 // The ways a chat ends. `unload` is not one: this mod alone was turned off,
@@ -1406,55 +1412,73 @@ export const register: Register = on => {
 
     // On one monospaced face everywhere, so the tables' columns line up off
     // the terminal too. Each line is one Text, so a long one wraps as prose
-    // does and a table's is cut at the edge, links and all.
+    // does and a table's is cut at the edge, links and all. The head sits on
+    // a band of its own, and a callout's lines in a frame of the warning
+    // colour, the frame and its padding taking `FRAME` cells.
+    const drawLine = ({ spans, isWrapped, isHead, choices, callout }: Line, room: number) => {
+      if (callout !== undefined) {
+        return (
+          <Box flexDirection="column" borderStyle="round" borderColor="warning" paddingX={1}>
+            {callout.map(line => drawLine(line, Math.max(NARROW, room - FRAME)))}
+          </Box>
+        )
+      }
+      if (choices !== undefined) {
+        return (
+          <Box gap={2}>
+            {choices.map(({ index, label }) => (
+              <Button
+                key={`answer-${index + 1}`}
+                label={label}
+                plain
+                {...(index < DIGITS ? { hotkey: String(index + 1) } : {})}
+                onPress={() =>
+                  send($, index, {
+                    act: `Pressed "${label}" on the pulse board`,
+                    ...(drawn === undefined ? {} : { drawn }),
+                  })
+                }
+              />
+            ))}
+          </Box>
+        )
+      }
+      const hasControl = isHead === true && room >= ROOMY
+      // The band's padding is a cell each side.
+      const inner = isHead === true ? room - 2 : room
+
+      return (
+        <Box
+          justifyContent="space-between"
+          {...(isHead === true ? { backgroundColor: BAND, paddingX: 1 } : {})}
+        >
+          <Text wrap={isWrapped === true ? 'wrap' : 'truncate-end'}>
+            {spans.length === 0 && ' '}
+            {(isWrapped === true ? spans : fit(spans, hasControl ? inner - CONTROL : inner)).map(span =>
+              span.href === undefined ? (
+                <Text {...styleOf(span)}>{span.text}</Text>
+              ) : (
+                <Link href={span.href} label={span.text} />
+              ),
+            )}
+          </Text>
+          {hasControl && (
+            <Button
+              key="size"
+              label={isCompact ? 'expand' : 'minimize'}
+              hotkey="m"
+              plain
+              dimColor
+              onPress={async () => show($, (await read($, view)) === 'compact' ? 'full' : 'compact')}
+            />
+          )}
+        </Box>
+      )
+    }
+
     return (
       <Box flexDirection="column" mono>
-        {lines.map(({ spans, isWrapped, isHead, choices }) => {
-          const hasControl = isHead === true && width >= ROOMY
-
-          return choices !== undefined ? (
-            <Box gap={2}>
-              {choices.map(({ index, label }) => (
-                <Button
-                  key={`answer-${index + 1}`}
-                  label={label}
-                  plain
-                  {...(index < DIGITS ? { hotkey: String(index + 1) } : {})}
-                  onPress={() =>
-                    send($, index, {
-                      act: `Pressed "${label}" on the pulse board`,
-                      ...(drawn === undefined ? {} : { drawn }),
-                    })
-                  }
-                />
-              ))}
-            </Box>
-          ) : (
-            <Box justifyContent="space-between">
-              <Text wrap={isWrapped === true ? 'wrap' : 'truncate-end'}>
-                {spans.length === 0 && ' '}
-                {(isWrapped === true ? spans : fit(spans, hasControl ? width - CONTROL : width)).map(
-                  span =>
-                    span.href === undefined ? (
-                      <Text {...styleOf(span)}>{span.text}</Text>
-                    ) : (
-                      <Link href={span.href} label={span.text} />
-                    ),
-                )}
-              </Text>
-              {hasControl && (
-                <Button
-                  key="size"
-                  label={isCompact ? 'expand' : 'minimize'}
-                  hotkey="m"
-                  plain
-                  dimColor
-                  onPress={async () => show($, (await read($, view)) === 'compact' ? 'full' : 'compact')}
-                />
-              )}
-            </Box>
-          )
-        })}
+        {lines.map(line => drawLine(line, width))}
       </Box>
     )
   })
