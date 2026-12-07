@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { BUSY, paneOn, rowOn } from './draw'
+import { BUSY, command, paneOn, rowOn } from './draw'
 import { REPO, START, TURN, host } from './host'
 import { paneOf, rowOf } from '../hooks/lines'
 
@@ -18,10 +18,29 @@ test('the record, the row and the pane carry the context fill and the cost', asy
 
   expect(pulse().usage).toEqual({ contextPercent: 42, contextTokens: 84_000, contextWindow: 200_000, costUsd: 1.874 })
   expect(await rowOn($)).toMatch(/ {2}ctx 42% {2}~\$1\.87$/)
-  // The pane's strip has a meter where it has the room on one line, and
-  // the figure alone where it has not.
-  expect((await paneOn($, { bodyColumns: 100 })).lines[1]).toMatch(/ │ ctx ▰▰▰▱▱▱▱▱ 42% │ ~\$1\.87$/)
-  expect((await paneOn($)).lines[1]).toMatch(/ │ ctx 42% │ ~\$1\.87$/)
+  // The pane has them at the right of its head band, the fill as a meter
+  // wherever the pane has one, and not in the strip under it.
+  for (const bodyColumns of [100, 60, 30]) {
+    const { lines } = await paneOn($, { bodyColumns })
+    expect(lines[0]).toMatch(/ {2}ctx ▰▰▰▱▱▱▱▱ 42% · ~\$1\.87$/)
+    expect(lines.slice(1).join('\n')).not.toMatch(/ctx|~\$/)
+  }
+  expect((await paneOn($, { bodyColumns: 24 })).lines[0]).toMatch(/ {2}ctx 42% · ~\$1\.87$/)
+})
+
+test("short of room, the band's control shortens to `m: −`, and `m: +` minimized", async ($, on) => {
+  host($, on, { ...REPO, usage: USAGE })
+  await $.session.start(START)
+  await $.turn.complete(TURN)
+
+  const control = async (bodyColumns: number) => (await paneOn($, { bodyColumns })).control
+  await command($)
+  expect(await control(100)).toBe('minimize')
+  expect(await control(50)).toBe('−')
+  expect(await control(30)).toBeUndefined()
+  await command($)
+  expect(await control(100)).toBe('expand')
+  expect(await control(50)).toBe('+')
 })
 
 test('with a board the figures come last, after the question', async ($, on) => {
@@ -85,7 +104,7 @@ test('a context window filling up is drawn in the warning colour, then the error
   expect(at(95)[0]).toEqual({ text: 'ctx 95%', color: 'error' })
 })
 
-test("the pane's meter keeps the warning and error colours, and fills one cell for any fill", () => {
+test("the pane's meter, in its head band, keeps the warning and error colours, and fills one cell for any fill", () => {
   const meter = (percent: number) =>
     paneOf(
       {
@@ -99,7 +118,7 @@ test("the pane's meter keeps the warning and error colours, and fills one cell f
         usage: { contextPercent: percent },
       },
       { width: 60, isCompact: false, isShort: false },
-    )[1]?.spans.map(({ text, color, isDim }) => [text, color ?? (isDim ? 'dim' : '')])
+    )[0]?.trail?.map(({ text, color, isDim }) => [text, color ?? (isDim ? 'dim' : '')])
   expect(meter(15)).toEqual([['ctx ', 'dim'], ['▰', 'success'], ['▱▱▱▱▱▱▱', 'dim'], [' 15%', '']])
   expect(meter(1)?.[1]).toEqual(['▰', 'success'])
   expect(meter(0)?.[1]).toEqual(['', 'success'])

@@ -12,12 +12,15 @@ export type Choice = { index: number; label: string }
  * One line of the pane. A line that wraps is drawn whole; any other is cut
  * at the edge. The head line is drawn on a band of its own, where the pane's
  * own control sits; a line of choices is drawn as buttons; and a callout is
- * lines of its own in a frame, which stand out from the rest.
+ * lines of its own in a frame, which stand out from the rest. The head's
+ * `trail` is drawn at the band's right, before the pane's own control, and
+ * is the last of it to be cut.
  */
 export type Line = {
   spans: Span[]
   isWrapped?: true
   isHead?: true
+  trail?: Span[]
   choices?: Choice[]
   callout?: Line[]
 }
@@ -45,17 +48,28 @@ const ANSWER = 40
 const HINT = '/pulse-live to answer'
 const WITHHELD = 'too long for a button, or not safe to send as a prompt.'
 const REF = 10
-const STEP = 16
-const STATE = 16
+// The share of a table's width its name column keeps where the column after
+// it is long too; where that one is short, the name has the rest.
+const NAME_SHARE = 0.45
 const GAP = '  '
 const NO_BOARD = 'No board: pulse writes one when asked for /pulse.'
 // A context window this full is drawn in the warning colour, and this full in the error one.
 const FILLING = 80
 const FULL = 95
-// The cells of the pane's context meter, `▰▰▱▱▱▱▱▱`.
+// The cells of the pane's context meter, `▰▰▱▱▱▱▱▱`, and the narrowest pane
+// that draws it: a narrower one has the figure alone.
 const METER = 8
-// What parts the pane's facts, and what draws a section's rule.
+const METERED = 30
+// The cells the pane's own control takes at the right of its band, the gap
+// before it counted, as `m: minimize` and as `m: −`; and the narrowest pane
+// that has the room for one.
+export const CONTROL = 13
+const CONTROL_SHORT = 6
+export const ROOMY = 40
+// What parts the pane's facts, the context fill from the cost in the band,
+// and what draws a section's rule.
 const SEGMENT = ' │ '
+const DOT = ' · '
 const RULE = '─'
 // The board's symbols in the order the row counts them, each in a theme
 // colour so the drawing follows the person's theme.
@@ -107,6 +121,9 @@ const cellsOf = (char: string) => {
 /** The cells a text takes: its width as drawn, not its length. */
 const sized = (text: string) => [...text].reduce((cells, char) => cells + cellsOf(char), 0)
 
+/** The cells some spans take, side by side. */
+const spanned = (spans: readonly Span[]) => spans.reduce((cells, span) => cells + sized(span.text), 0)
+
 /** As much of the start of `text` as fits in `room` cells. */
 const head = (text: string, room: number) => {
   let cells = 0
@@ -143,7 +160,7 @@ const colored = (sym: string): Span => {
 
 /** The spans in at most `width` cells: what crosses the edge ends in an ellipsis. */
 export const fit = (spans: readonly Span[], width: number): Span[] => {
-  if (spans.reduce((cells, span) => cells + sized(span.text), 0) <= width) return [...spans]
+  if (spanned(spans) <= width) return [...spans]
   const kept: Span[] = []
   // One cell is the ellipsis's.
   let room = Math.max(0, width - 1)
@@ -376,7 +393,7 @@ export const rowOf = (held: PulseRecord, isWorking: boolean | undefined, width =
     gap,
   )
   const hinted = [...row, gap, { text: HINT, isDim: true as const }]
-  const fits = hinted.reduce((cells, span) => cells + sized(span.text), 0) <= width
+  const fits = spanned(hinted) <= width
 
   return question !== '' && offered(held).length > 0 && fits ? hinted : row
 }
@@ -409,9 +426,12 @@ const capped = <Row extends { sym: string }>(
 const unitsOf = (units: readonly Unit[], width: number, isShort: boolean): Line[] =>
   capped(units, isShort, shown => {
     const refs = widest(shown.map(unit => flat(unit.ref ?? '')), REF)
-    const states = widest(shown.map(unit => flat(unit.state)), STATE)
-    const taken = 2 + GAP.length + states + (refs > 0 ? GAP.length + refs : 0)
-    const names = Math.max(4, Math.min(widest(shown.map(unit => flat(unit.name)), width), width - taken))
+    const [names, states] = shared(
+      shown.map(unit => flat(unit.name)),
+      shown.map(unit => flat(unit.state)),
+      width,
+      width - 2 - GAP.length - (refs > 0 ? GAP.length + refs : 0),
+    )
 
     return shown.map(unit => {
       const ref = cut(flat(unit.ref ?? ''), refs)
@@ -429,11 +449,34 @@ const unitsOf = (units: readonly Unit[], width: number, isShort: boolean): Line[
     })
   })
 
+/**
+ * How a table's name column and the column after it share `room` cells: the
+ * name as wide as its longest, unless both will not fit, when it keeps the
+ * rest after the other's longest or its share of the pane's `width`,
+ * whichever is more, but never so much that the other has under 4 cells
+ * (or under its longest, where that is less). The other is as wide as its
+ * longest, or what is left; whatever is still too long is cut.
+ */
+const shared = (names: readonly string[], others: readonly string[], width: number, room: number) => {
+  const longest = widest(names, room)
+  const other = widest(others, room)
+  const name = Math.max(
+    4,
+    Math.min(longest, room - Math.min(4, other), Math.max(Math.floor(width * NAME_SHARE), room - other)),
+  )
+
+  return [name, Math.min(other, Math.max(4, room - name))] as const
+}
+
 /** The steps table: symbol, step, fact. */
 const stepsOf = (steps: readonly Step[], width: number, isShort: boolean): Line[] =>
   capped(steps, isShort, shown => {
-    const names = widest(shown.map(step => flat(step.name)), STEP)
-    const facts = Math.max(4, width - 2 - names - GAP.length)
+    const [names, facts] = shared(
+      shown.map(step => flat(step.name)),
+      shown.map(step => flat(step.fact)),
+      width,
+      width - 2 - GAP.length,
+    )
 
     return shown.map(step => ({
       spans: [
@@ -484,6 +527,43 @@ const askedLines = (held: PulseRecord, answered: Answered | undefined): Line[] =
   ]
 }
 
+/**
+ * The segments of a strip, as many to a line as fit in `width`, parted by a
+ * separator that never ends or starts a line. A segment wider than a line
+ * has one of its own, cut at the edge.
+ */
+const stripOf = (segments: readonly Span[][], width: number): Line[] => {
+  const lines: Span[][] = []
+  for (const segment of segments) {
+    const last = lines.at(-1)
+    if (last !== undefined && spanned(last) + sized(SEGMENT) + spanned(segment) <= width) {
+      last.push({ text: SEGMENT, isDim: true }, ...segment)
+    } else {
+      lines.push([...segment])
+    }
+  }
+
+  return lines.map(spans => ({ spans }))
+}
+
+/** How the band draws its head: what is left of it, the trail, and the control as it has room for. */
+export type Band = { spans: Span[]; trail: Span[]; control: 'full' | 'short' | 'none' }
+
+/**
+ * The head line laid out across a band `room` cells wide, a cell of padding
+ * each side. The trail is kept whole; the pane's control is `m: minimize`
+ * where the head fits beside it, else the short `m: −`; and the head is cut
+ * to what is left. A pane narrower than `ROOMY` draws no control.
+ */
+export const bandOf = ({ spans, trail = [] }: Line, room: number, hasControl: boolean): Band => {
+  const inner = room - 2
+  const trailed = trail.length === 0 ? 0 : sized(GAP) + spanned(trail)
+  const control = !hasControl ? 'none' : spanned(spans) + trailed + CONTROL <= inner ? 'full' : 'short'
+  const taken = trailed + (control === 'full' ? CONTROL : control === 'short' ? CONTROL_SHORT : 0)
+
+  return { spans: fit(spans, Math.max(0, inner - taken)), trail, control }
+}
+
 /** How the pane is to draw the board. */
 export type Pane = {
   /** The cells its tables are sized to. */
@@ -516,24 +596,26 @@ export const paneOf = (
     headOf(held),
     ...(title === '' ? [] : [{ text: `${GAP}${title}`, isBold: true as const }]),
   ]
+  // The context fill and cost stay at the band's right, where nothing else
+  // moves them: the fill a meter wherever the pane is wide enough for one.
+  const usage = joined(usageSpans(held.usage, width >= METERED), { text: DOT, isDim: true })
+  const headLine = (spans: Span[]): Line => ({
+    spans,
+    isHead: true,
+    ...(usage.length === 0 ? {} : { trail: usage }),
+  })
   // A pane is not told whether a turn is running. Its facts are segments of
-  // one strip, the context fill a meter where the strip has room for it on
-  // one line, else the figure alone.
-  const stripOf = (isMetered: boolean) =>
-    joined(
-      [
-        ...factsOf(auto, undefined, true),
-        ...(age === undefined ? [] : [[{ text: `board ${age}`, isDim: true as const }]]),
-        ...usageSpans(held.usage, isMetered),
-      ],
-      { text: SEGMENT, isDim: true },
-    )
-  const metered = stripOf(true)
-  const facts = metered.reduce((cells, span) => cells + sized(span.text), 0) <= width ? metered : stripOf(false)
-  const factLine: Line[] = facts.length === 0 ? [] : [{ spans: facts, isWrapped: true }]
+  // a strip, which wraps between them.
+  const factLine = stripOf(
+    [
+      ...factsOf(auto, undefined, true),
+      ...(age === undefined ? [] : [[{ text: `board ${age}`, isDim: true as const }]]),
+    ],
+    width,
+  )
   if (board === undefined) {
     return [
-      { spans: head, isHead: true },
+      headLine(head),
       ...factLine,
       // An ask for a board says how it stands, minimized too; with none,
       // the whole pane says how to get one.
@@ -550,18 +632,16 @@ export const paneOf = (
     const active = board.units[activeAt(board.units)]
 
     return [
-      {
-        spans: joined(
+      headLine(
+        joined(
           [
             head,
             ...(counts.length === 0 ? [] : [counts]),
             ...(age === undefined ? [] : [[{ text: age, isDim: true as const }]]),
-            ...usageSpans(held.usage),
           ],
           { text: GAP },
         ),
-        isHead: true,
-      },
+      ),
       ...(active === undefined ? [] : unitsOf([active], width, true)),
       ...asked,
     ]
@@ -572,7 +652,7 @@ export const paneOf = (
   const rule = (label: string) => (isShort ? [] : [ruleOf(label, width)])
 
   return [
-    { spans: head, isHead: true },
+    headLine(head),
     ...factLine,
     ...(board.units.length === 0 ? [] : [...rule('Queue'), ...unitsOf(board.units, width, isShort)]),
     ...(board.steps.length === 0 ? [] : [...rule('Steps'), ...stepsOf(board.steps, width, isShort)]),

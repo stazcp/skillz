@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Auto, Board, Pr, PrCache, PulseRecord, Step, Unit, Usage, View } from '../types'
-import { askedOf, fit, labelOf, offered, paneOf, rowOf } from './lines'
+import { ROOMY, askedOf, bandOf, fit, labelOf, offered, paneOf, rowOf } from './lines'
 import type { Answered, Line, Span } from './lines'
 
 // How long a `gh` answer stands, so a fast loop of turns asks once a minute.
@@ -32,10 +32,6 @@ const USAGE = 'Usage: /pulse-live, or /pulse-live answer <number or answer>'
 const ANSWERS = /^\s*answer(?:\s+(.*?))?\s*$/i
 // The fewest cells a drawing is sized to, whatever the surface says it has.
 const NARROW = 20
-// The cells the pane's own control takes at the end of its first line, and
-// the narrowest pane that has the room for one.
-const CONTROL = 13
-const ROOMY = 40
 // The band the pane's head sits on: the theme's own fill for the person's
 // prompts, a quiet one that each theme, light or dark, keeps its text
 // readable on. A surface that has no such colour draws its own.
@@ -1415,7 +1411,8 @@ export const register: Register = on => {
     // does and a table's is cut at the edge, links and all. The head sits on
     // a band of its own, and a callout's lines in a frame of the warning
     // colour, the frame and its padding taking `FRAME` cells.
-    const drawLine = ({ spans, isWrapped, isHead, choices, callout }: Line, room: number) => {
+    const drawLine = (line: Line, room: number) => {
+      const { spans, isWrapped, isHead, choices, callout } = line
       if (callout !== undefined) {
         return (
           <Box flexDirection="column" borderStyle="round" borderColor="warning" paddingX={1}>
@@ -1443,34 +1440,51 @@ export const register: Register = on => {
           </Box>
         )
       }
-      const hasControl = isHead === true && room >= ROOMY
-      // The band's padding is a cell each side.
-      const inner = isHead === true ? room - 2 : room
+      const textsOf = (shown: readonly Span[]) =>
+        shown.map(span =>
+          span.href === undefined ? (
+            <Text {...styleOf(span)}>{span.text}</Text>
+          ) : (
+            <Link href={span.href} label={span.text} />
+          ),
+        )
+      if (isHead !== true) {
+        return (
+          <Box>
+            <Text wrap={isWrapped === true ? 'wrap' : 'truncate-end'}>
+              {spans.length === 0 && ' '}
+              {textsOf(isWrapped === true ? spans : fit(spans, room))}
+            </Text>
+          </Box>
+        )
+      }
+      // The head on its band: the title at the left, cut first; at the right
+      // the context fill and cost, then the pane's own control, short where
+      // room is.
+      const band = bandOf(line, room, room >= ROOMY)
 
       return (
-        <Box
-          justifyContent="space-between"
-          {...(isHead === true ? { backgroundColor: BAND, paddingX: 1 } : {})}
-        >
-          <Text wrap={isWrapped === true ? 'wrap' : 'truncate-end'}>
-            {spans.length === 0 && ' '}
-            {(isWrapped === true ? spans : fit(spans, hasControl ? inner - CONTROL : inner)).map(span =>
-              span.href === undefined ? (
-                <Text {...styleOf(span)}>{span.text}</Text>
-              ) : (
-                <Link href={span.href} label={span.text} />
-              ),
-            )}
+        <Box justifyContent="space-between" backgroundColor={BAND} paddingX={1}>
+          <Text wrap="truncate-end">
+            {band.spans.length === 0 && band.trail.length === 0 && band.control === 'none' && ' '}
+            {textsOf(band.spans)}
           </Text>
-          {hasControl && (
-            <Button
-              key="size"
-              label={isCompact ? 'expand' : 'minimize'}
-              hotkey="m"
-              plain
-              dimColor
-              onPress={async () => show($, (await read($, view)) === 'compact' ? 'full' : 'compact')}
-            />
+          {(band.trail.length > 0 || band.control !== 'none') && (
+            <Box gap={2}>
+              {band.trail.length > 0 && <Text wrap="truncate-end">{textsOf(band.trail)}</Text>}
+              {band.control !== 'none' && (
+                <Button
+                  key="size"
+                  label={
+                    band.control === 'full' ? (isCompact ? 'expand' : 'minimize') : isCompact ? '+' : '−'
+                  }
+                  hotkey="m"
+                  plain
+                  dimColor
+                  onPress={async () => show($, (await read($, view)) === 'compact' ? 'full' : 'compact')}
+                />
+              )}
+            </Box>
           )}
         </Box>
       )
