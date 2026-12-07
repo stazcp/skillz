@@ -168,7 +168,16 @@ Where it is silent, match a neighbouring note: read one before writing.
   contain `'`). Leave out `[ ] # ^ | \ / :`.
 - **Body**: a `# Title`, then the substance in short sections or bullets.
   Link related notes as `[[basename]]`, and PRs and issues as full URLs.
-- **Dates are absolute** (`2026-10-25`), never "yesterday".
+- **Dates are absolute** (`2026-10-25`), never "yesterday". When appending or
+  editing, turn any relative date you write into an absolute one ("this
+  week" becomes `week of 2026-10-19`).
+- **Every `[[link]]` you write must resolve.** Take the target before any
+  `|`, `#` or `^`. Obsidian ignores case and hidden folders, so check with
+  `(cd "<vault>" && find . -type f -not -path '*/.*' \( -ipath
+  '*/<target>.md' -o -ipath '*/<target>' \))`, the target escaped as in §7
+  (the second form finds attachments like `diagram.png`). Fix or unbracket
+  one that finds nothing.
+  Only touch text you just wrote.
 - **Status** (`status: unverified | provisional | superseded`) only when one
   applies. A superseded note links its replacement in the body.
 
@@ -177,7 +186,9 @@ Where it is silent, match a neighbouring note: read one before writing.
 1. **Append before creating.** Search for an existing note on the same
    topic with the Grep tool, not a shell grep (terms contain `'` or start
    with `-`): path `<vault>`, glob `*.md`, case-insensitive, files only, the
-   key term's regex characters escaped. If one fits, extend it the way the spec says (a dated `## YYYY-MM-DD` section
+   key term's regex characters escaped. Also look for a similar title:
+   `(cd "<vault>" && find . -type f -not -path '*/.*' -iname '*<word>*.md')`
+   for 1-2 key words, escaped as in §7. If one fits, extend it the way the spec says (a dated `## YYYY-MM-DD` section
    by default) rather than making a near-duplicate.
 2. **Pick the folder** by the spec's filing rules. If it points at index
    notes inside the vault (a root index, area Home notes), read those: the
