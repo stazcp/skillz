@@ -298,7 +298,13 @@ looking once the pane is hidden.
   other user could have put or swapped it: the file is a plain file of
   yours, and its `pulse` folder and the folder above that are yours, real
   folders, and writable by no group or other user. A board that fails is not
-  read, so one under a shared folder such as `/tmp` shows nothing. Once a
+  read, so one under a shared folder such as `/tmp` shows nothing. Where
+  neither `$TMPDIR` nor the cache folder is yours alone (a `~/.cache` left
+  group-writable by a umask of 002, common on Debian, Ubuntu and RHEL, or
+  owned by root after a `sudo` install), pulse writes no file and the mod
+  shows no board: `chmod g-w ~/.cache`, or
+  `mkdir -m 700 ~/.tmp && export TMPDIR=~/.tmp` in your shell profile,
+  fixes it. Once a
   call has said where, that file is the only one read: an older board is
   never shown in its place. Until then, it reads where an older pulse wrote:
   `pulse/<session id>.json` in this worktree's git directory (or, from a pulse before 0.5.0, the

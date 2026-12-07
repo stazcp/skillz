@@ -295,7 +295,12 @@ other tools can show it, one file per chat: `pulse/<session id>.json` under
 alone (macOS's and the sandbox's are), else under
 `${XDG_CACHE_HOME:-$HOME/.cache}`; never committed, and never in `.git` or
 `~/.claude`, which the sandbox protects. It never writes into a folder
-another user can write: `pulse/` is made for you alone (mode 700). Only the main conversation
+another user can write: `pulse/` is made for you alone (mode 700). Where
+neither folder is yours alone (say, a `~/.cache` left group-writable by a
+umask of 002, common on Debian, Ubuntu and RHEL), it writes no file and
+prints the board as usual; `chmod g-w ~/.cache`, or
+`mkdir -m 700 ~/.tmp && export TMPDIR=~/.tmp` in your shell profile, gives
+it one. Only the main conversation
 writes it, never a subagent. That write is one Bash command:
 a session that asks before running Bash asks for it too, and when it is
 refused pulse prints the board and skips the file. While
