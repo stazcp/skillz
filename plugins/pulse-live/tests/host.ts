@@ -226,7 +226,7 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
   on('tool.call', async (_, e) => {
     const command = (e as { command?: unknown }).command
     if (world.callMs !== undefined && world.callMs > 0) await clock.sleep(world.callMs)
-    if (typeof command === 'string' && command.includes("<<'PULSE'") && world.next !== undefined) {
+    if (typeof command === 'string' && /<<-?\s*['"]?PULSE\b/.test(command) && world.next !== undefined) {
       if (world.status === undefined) world.loose = world.next
       else if (world.shareOld === true) world.shared = world.next
       else world.board = world.next

@@ -184,13 +184,20 @@ row, the pane and the record, only while all of these hold:
   chat;
 - this chat's main conversation wrote it, in the pulse skill's own Bash
   call, which this mod watches. Subagents share the chat's id, so the file
-  alone cannot say who wrote it: a board left changed by a subagent's tool
-  call is not this chat's at all, and one the main conversation wrote while a
-  subagent's call that could write files ran alongside asks nothing;
+  alone cannot say who wrote it: a board left changed by a subagent's call
+  of a tool that writes files (Bash, PowerShell, Edit, Write, NotebookEdit)
+  is not this chat's at all, and one the main conversation
+  wrote while such a call ran alongside shows but asks nothing. Calls of
+  every other tool go unwatched, so the mod leaves their background and live
+  output as they are; a board one of those leaves shows, asking nothing;
 - it was written after your last prompt. Any prompt of yours closes it:
   typed in the chat, pressed on a button, or sent with `/pulse-live answer`.
   A notice the session gets (an agent done, a timer, another session's
-  message) does not, and neither does `/pulse-live` itself.
+  message, another plugin's message not sent as yours) does not, and neither
+  does `/pulse-live` itself. A prompt the engine cannot say is a notice (a
+  message an MCP channel relays, a follow-up to your own action, one it
+  cannot place) counts as yours: a question closed early is safer than a
+  stale one left up.
 
 Anything else shows the board with no question: a board from before a
 resume, or from before a reload of Claude Code, a chat back in a worktree it

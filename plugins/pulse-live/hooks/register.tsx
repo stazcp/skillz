@@ -64,12 +64,34 @@ const isOrcSkill = (skill: string, plugin?: string) =>
   skill === 'orc:orc' || (skill === 'orc' && plugin === 'orc')
 // A chat id as the pulse skill takes one into a file name; any other is none.
 const SAFE_ID = /^[A-Za-z0-9_-]+$/
-// What marks the pulse skill's own Bash call: the heredoc its board rides in.
-const PULSE_CALL = "<<'PULSE'"
-// A subagent's tools that write no file: a call of one is not watched.
-const READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'ToolSearch', 'Skill', 'Agent', 'Task'])
-// Prompts that are not the person's: a question stays open through them.
-const NOT_THEIRS = new Set(['task-notification', 'scheduled-trigger', 'peer', 'peer-send-message'])
+// What marks the pulse skill's own Bash call: the heredoc its board rides in,
+// however its quotes and spaces are written.
+const PULSE_CALL = /<<-?\s*['"]?PULSE\b/
+// The tools whose calls are watched: the pulse skill's Bash, and what a
+// subagent writes a file with. A hook that may hear a tool turns off, for that
+// tool, a web fetch's or search's move to the background and a served call's
+// live output, so every other tool is left unheard.
+const WRITES = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit'] as const
+// Prompts that are not the person's: a question stays open through them. A
+// prompt the engine cannot say is a notice (a channel's, an unclassified one,
+// a follow-up to the person's own act) counts as theirs: closing early is safe.
+const NOT_THEIRS = new Set([
+  'task-notification',
+  'scheduled-trigger',
+  'peer',
+  'peer-send-message',
+  'projects-relay',
+  'coordinator',
+  'observer',
+  'observer-activity',
+])
+/** Whether a prompt is the person's: not a notice, and a plugin's only when sent as theirs. */
+const isTheirs = (origin: unknown, isMeta: unknown) => {
+  const { kind, asUser } = (origin ?? {}) as { kind?: string; asUser?: boolean }
+  if (isMeta === true || (kind !== undefined && NOT_THEIRS.has(kind))) return false
+
+  return kind !== 'plugin' || asUser === true
+}
 // How many board texts a subagent was seen to write are kept.
 const FOREIGN = 20
 
@@ -293,13 +315,15 @@ const gitDirsOf = async ($: EngineInterface, cwd: string) => {
 
 /** Where this chat's board is read from, as the last record found it or afresh. */
 const boardAtOf = async ($: EngineInterface, sessionId: string) => {
-  if (boardAt?.sessionId === sessionId) return boardAt
-  const [home, cwd] = await Promise.all([$.env.get('HOME'), $.session.cwd()])
-  if (home === undefined || home === '') return undefined
-  const { gitDir, isRepo } = await gitDirsOf($, cwd)
-  const paths = pathsOf(sessionId, home, gitDir, isRepo)
+  if (boardAt?.sessionId !== sessionId) {
+    const [home, cwd] = await Promise.all([$.env.get('HOME'), $.session.cwd()])
+    if (home === undefined || home === '') return undefined
+    const { gitDir, isRepo } = await gitDirsOf($, cwd)
+    // Kept even when there is no file to look at, so git is not asked again.
+    boardAt = { sessionId, paths: pathsOf(sessionId, home, gitDir, isRepo) }
+  }
 
-  return paths.length === 0 ? undefined : { sessionId, paths }
+  return boardAt.paths.length === 0 ? undefined : boardAt
 }
 
 /** The text of the first of a chat's board files there is; undefined when none is. */
@@ -325,7 +349,8 @@ const boardFor = async ($: EngineInterface, sessionId: string, text: string | un
   const written = text === undefined ? undefined : boardOf(text)
   if (text === undefined || written === undefined || written.sessionId !== sessionId) return undefined
   const [mine, theirs, asked] = await Promise.all([read($, vouched), read($, foreign), read($, prompted)])
-  if (theirs?.sessionId === sessionId && theirs.texts.includes(text)) return undefined
+  // Kept across chats: a text names its chat, so another chat's never matches.
+  if (theirs?.texts.includes(text)) return undefined
   const isOpen =
     mine?.sessionId === sessionId && mine.text === text && (asked?.sessionId !== sessionId || mine.at > asked.at)
 
@@ -365,16 +390,22 @@ const nameOf = async ($: EngineInterface, transcriptPath: string, sessionId: str
     try {
       const { customTitle, sessionId: of } = JSON.parse(line) as Record<string, unknown>
       if (isText(customTitle) && customTitle.trim() !== '' && (of === undefined || of === sessionId)) {
-        return customTitle.trim()
+        named = { sessionId, name: customTitle.trim() }
+
+        return named.name
       }
     } catch {
       // Not a line of JSON: the next one up.
     }
   }
 
-  return undefined
+  // A transcript keeps a rename once written, so a read that finds none (one
+  // that ran out of time on a long transcript, say) keeps the name last found.
+  return named?.sessionId === sessionId ? named.name : undefined
 }
 
+// The chat's name as last read from its transcript.
+let named: { sessionId: string; name: string } | undefined
 // How this chat's last turn ended and when, for a rewrite that comes after it.
 let last: { sessionId: string; turn: Ended; lastTurnAt: string } | undefined
 // The turn this chat has running, and since when; none between turns.
@@ -390,6 +421,13 @@ let boardAt: { sessionId: string; paths: string[] } | undefined
 // call that any of them overlapped vouches for nothing.
 let subCalls = 0
 let subSeq = 0
+// Main pulse calls running now, and how many have started: a subagent call
+// that any of them overlapped cannot say who left the board, so marks none.
+let pulseCalls = 0
+let pulseSeq = 0
+// How many chats have ended in this process: a pulse call its chat's end
+// overlapped vouches for nothing.
+let endSeq = 0
 // True while the open pane looks for a board on the clock.
 let isWatching = false
 
@@ -463,7 +501,7 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
   // The board is this chat's only when this chat wrote it: another chat's
   // board, and the question on it, is not carried into this record.
   const board = await boardFor($, sessionId, await textOf($, boardPaths))
-  boardAt = boardPaths.length === 0 ? undefined : { sessionId, paths: boardPaths }
+  boardAt = { sessionId, paths: boardPaths }
   const name = await nameOf($, info.transcriptPath, sessionId, cwd)
   // The pane as it actually stands: one the engine no longer has (closed by
   // its mark, or gone with a /clear) is not up, and one it has but nobody
@@ -610,7 +648,8 @@ const watch = ($: EngineInterface) => {
   const tick = async () => {
     const [shown, held, sessionId] = await Promise.all([read($, view), read($, kept), $.session.id()])
     const at = boardAt
-    if (shown === 'closed' || sessionId === ended || held?.sessionId !== sessionId || at?.sessionId !== sessionId) {
+    const isNone = at?.sessionId !== sessionId || at.paths.length === 0
+    if (shown === 'closed' || sessionId === ended || held?.sessionId !== sessionId || isNone) {
       return stop()
     }
     const board = await boardFor($, sessionId, await textOf($, at.paths))
@@ -871,7 +910,12 @@ export const register: Register = on => {
   // However a chat ends (the person leaves, a /clear, a resume, the process
   // told to stop), its record says so.
   on('session.end', async ($, e, next) => {
-    if (ENDS.includes(e.reason)) ended = e.sessionId
+    if (ENDS.includes(e.reason)) {
+      ended = e.sessionId
+      endSeq += 1
+      // Its board is from before a resume if the chat comes back: it asks nothing.
+      await update($, vouched, was => (was?.sessionId === e.sessionId ? null : was)).catch(() => undefined)
+    }
     if (e.reason === 'clear' || e.reason === 'resume') {
       await update($, kept, () => null)
       await update($, answered, () => null)
@@ -952,8 +996,7 @@ export const register: Register = on => {
   // board's question: a typed answer is an answer too. Not a notice the
   // session got (an agent done, a timer), and not `/pulse-live` itself.
   on('prompt.submit', async ($, e, next) => {
-    const kind = (e.origin as { kind?: string } | undefined)?.kind
-    if (!(kind !== undefined && NOT_THEIRS.has(kind)) && e.command?.name !== COMMAND) {
+    if (isTheirs(e.origin, (e as { isMeta?: unknown }).isMeta) && e.command?.name !== COMMAND) {
       await prompt($).catch(() => undefined)
       // The record on disk too, for a prompt that starts no turn of its own.
       void queued($).catch(() => undefined)
@@ -964,14 +1007,18 @@ export const register: Register = on => {
 
   // Who wrote the board. The main conversation's own pulse call vouches for
   // the board it leaves, unless a subagent's call that could write a file
-  // overlapped it; any subagent call that leaves the board changed marks that
-  // board as not this chat's. Subagents share the chat's id, so the file
+  // overlapped it; any subagent call that leaves the board changed, with no
+  // main pulse call alongside, marks that board as not this chat's. Subagents
+  // share the chat's id, so the file
   // alone cannot say. Passes every call on unchanged, and runs it once.
-  on('tool.call', async ($, e, next) => {
+  on('tool.call', { tool: WRITES }, async ($, e, next) => {
+    // Taken before anything is awaited: a chat that ends from here on ends
+    // while the call runs.
+    const ends = endSeq
     const isMain = e.agentId === undefined
     const command = (e as { command?: unknown }).command
-    const isPulse = isMain && e.tool === 'Bash' && typeof command === 'string' && command.includes(PULSE_CALL)
-    const isSub = !isMain && !READS.has(e.tool)
+    const isPulse = isMain && e.tool === 'Bash' && typeof command === 'string' && PULSE_CALL.test(command)
+    const isSub = !isMain
     if (!isPulse && !isSub) return next(e)
     const [sessionId, since] = await Promise.all([
       $.session.id().catch(() => undefined),
@@ -980,30 +1027,47 @@ export const register: Register = on => {
     const at = sessionId === undefined ? undefined : await boardAtOf($, sessionId).catch(() => undefined)
     if (sessionId === undefined || since === undefined || at === undefined) return next(e)
     const look = () => textOf($, at.paths).catch(() => undefined)
-    const before = await look()
+    // Counted before the board is read, so a call that starts and ends while
+    // it is read is seen.
     if (isSub) {
+      const [isAlone, pulses] = [pulseCalls === 0, pulseSeq]
       subCalls += 1
       subSeq += 1
       let done
+      let before
       try {
+        before = await look()
         done = await next(e)
       } finally {
         subCalls -= 1
       }
       const after = await look()
-      if (after !== undefined && after !== before) {
+      // A main pulse call alongside may be what changed it: that call vouches
+      // for nothing, so the board shows and asks nothing.
+      const isSubOnly = isAlone && pulseCalls === 0 && pulses === pulseSeq
+      if (isSubOnly && after !== undefined && after !== before) {
         await update($, foreign, was => ({
           sessionId,
-          texts: [...(was?.sessionId === sessionId ? was.texts : []), after].slice(-FOREIGN),
+          texts: [...(was?.texts ?? []), after].slice(-FOREIGN),
         })).catch(() => undefined)
       }
 
       return done
     }
     const [isClear, seq] = [subCalls === 0, subSeq]
-    const done = await next(e)
+    pulseCalls += 1
+    pulseSeq += 1
+    let done
+    let before
+    try {
+      before = await look()
+      done = await next(e)
+    } finally {
+      pulseCalls -= 1
+    }
     const after = await look()
-    if (isClear && subCalls === 0 && seq === subSeq && after !== undefined && after !== before) {
+    const isLive = ends === endSeq
+    if (isClear && isLive && subCalls === 0 && seq === subSeq && after !== undefined && after !== before) {
       // Stamped with when the call began: a prompt sent while it ran is later.
       await update($, vouched, () => ({ sessionId, text: after, at: since })).catch(() => undefined)
       void queued($, undefined, sessionId).catch(() => undefined)

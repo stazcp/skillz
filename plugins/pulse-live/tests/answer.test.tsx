@@ -180,11 +180,18 @@ test("a question is only answered by the chat whose record holds it", async ($, 
   await $.turn.complete(TURN)
   expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', BUTTONS])
 
+  // A pane drawn for this chat, with its buttons.
+  const drawn = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await drawn.findAll({ type: 'Button', text: /flag/ })).toHaveLength(1)
+
   // Another chat takes the process's place while the old record is still
   // what is kept (a write that slipped past the chat's end, say): the record
-  // is not drawn for it, and its question is not this chat's to answer, by
-  // button or by command.
+  // is not drawn for it, so a new pane has no buttons; and its question is
+  // not this chat's to answer, by a press on the pane drawn before or by
+  // command.
   world.sessionId = 's-0002'
+  await drawn.press({ key: 'answer-1' })
+  await drawn.unmount()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.findAll({ type: 'Button', text: /flag|no/ })).toHaveLength(0)
   await ui.unmount()

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { BUSY, PANE, rowOn } from './draw'
+import { BUSY, END, PANE, rowOn } from './draw'
 import type { Engine } from './draw'
 import { GIT_DIR, SESSION, START, STATUS, TURN, host } from './host'
 
@@ -137,6 +137,9 @@ test("a subagent's board never asks, though it carries the chat's id", async ($,
   await sub
   await $.turn.complete(TURN)
   expect(await rowOn($)).not.toMatch(QUESTION)
+  // Who wrote it cannot be told, so the board still shows; it asks nothing.
+  expect(pulse().board.title).toBe('Search rework')
+  expect('needsYou' in pulse().board).toBe(false)
 
   // A subagent that only reads leaves the main conversation's board asking.
   await wrote($, world, board({ writtenAt: '2026-01-01T12:00:09Z' }))
@@ -192,4 +195,157 @@ test("the row follows the chat's name as the person last set it", async ($, on) 
   world.names = ['locale fix', 'search i18n']
   await $.turn.start({ text: 'go', turnId: 't2' })
   expect(await rowOn($)).toMatch(/^◆ lumen {2}search i18n {2}✔3/)
+})
+
+test('a chat left and resumed in the same process does not ask again', async ($, on) => {
+  const { clock, pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+  await wrote($, world, board())
+  expect(await rowOn($)).toMatch(QUESTION)
+
+  // A /clear: another chat, whose person types a prompt.
+  const mine = world.board
+  await $.session.end({ ...END, reason: 'clear' })
+  world.sessionId = 's-0002'
+  world.board = undefined
+  await clock.advance(1_000)
+  await $.prompt.submit({ text: 'something else', wait: false } as never)
+  await $.turn.complete(TURN)
+
+  // Then /resume back to the first chat: its board is from before the resume.
+  await $.session.end({ ...END, sessionId: 's-0002', reason: 'resume' })
+  world.sessionId = undefined
+  world.board = mine
+  await clock.advance(1_000)
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).not.toMatch(QUESTION)
+  expect('needsYou' in pulse().board).toBe(false)
+
+  // A new board from its main conversation asks again.
+  await wrote($, world, board({ writtenAt: '2026-01-01T12:00:05Z' }))
+  expect(await rowOn($)).toMatch(QUESTION)
+})
+
+test('the pulse call is told by its heredoc however the quotes are spaced', async ($, on) => {
+  const { world } = host($, on, GIT)
+  await $.session.start(START)
+  world.next = board()
+  await $.tool.call({ tool: 'Bash', command: `cat > "$f" << "PULSE"\n{}\nPULSE` } as never)
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).toMatch(QUESTION)
+})
+
+test('a prompt that is not the person\'s leaves the question open', async ($, on) => {
+  const { clock, world } = host($, on, GIT)
+  await $.session.start(START)
+  await wrote($, world, board())
+
+  for (const origin of [
+    { kind: 'observer' },
+    { kind: 'observer-activity' },
+    { kind: 'coordinator' },
+    { kind: 'projects-relay' },
+    { kind: 'plugin', name: 'other' },
+  ]) {
+    await clock.advance(1_000)
+    await $.prompt.submit({ text: 'a notice', origin, wait: false } as never)
+    expect(await rowOn($)).toMatch(QUESTION)
+  }
+  await $.prompt.submit({ text: 'idle', origin: { kind: 'unclassified' }, isMeta: true, wait: false } as never)
+  expect(await rowOn($)).toMatch(QUESTION)
+
+  // The person's own words close it, sent by a plugin as theirs too.
+  await $.prompt.submit({ text: 'later', origin: { kind: 'plugin', name: 'other', asUser: true }, wait: false } as never)
+  expect(await rowOn($)).not.toMatch(QUESTION)
+})
+
+test("a subagent's board stays out after the chat is left and resumed", async ($, on) => {
+  const { pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+  world.next = board()
+  await $.tool.call({ tool: 'Bash', command: PULSE, agentId: 'a1' } as never)
+  await $.turn.complete(TURN)
+  expect(pulse().board).toBeUndefined()
+
+  // A /clear, and a subagent of the new chat writes that chat's board.
+  const mine = world.board
+  await $.session.end({ ...END, reason: 'clear' })
+  world.sessionId = 's-0002'
+  world.board = undefined
+  world.next = board({ sessionId: 's-0002' })
+  await $.tool.call({ tool: 'Bash', command: PULSE, agentId: 'a2' } as never)
+  await $.turn.complete(TURN)
+
+  // Back to the first chat: its subagent's board is still not its own.
+  await $.session.end({ ...END, sessionId: 's-0002', reason: 'resume' })
+  world.sessionId = undefined
+  world.board = mine
+  await $.turn.complete(TURN)
+  expect(pulse().board).toBeUndefined()
+})
+
+test('only a call of a tool that writes files is watched', async ($, on) => {
+  const { pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+
+  // A subagent's MCP tool leaves the board changed: it is not watched, so the
+  // board shows; nothing vouched for it, so it asks nothing.
+  world.next = board()
+  await $.tool.call({ tool: 'mcp__notes__save', command: PULSE, agentId: 'a1' } as never)
+  await $.turn.complete(TURN)
+  expect(pulse().board.title).toBe('Search rework')
+  expect('needsYou' in pulse().board).toBe(false)
+})
+
+test('a pulse call still running when its chat ends vouches for nothing', async ($, on) => {
+  const { clock, world } = host($, on, GIT)
+  await $.session.start(START)
+
+  world.callMs = 2_000
+  world.next = board()
+  const call = $.tool.call({ tool: 'Bash', command: PULSE } as never)
+  await $.session.end({ ...END, reason: 'clear' })
+  await clock.advance(2_000)
+  await call
+  world.callMs = undefined
+
+  // Another chat, then back to this one in the same process.
+  const mine = world.board
+  world.sessionId = 's-0002'
+  world.board = undefined
+  await $.session.end({ ...END, sessionId: 's-0002', reason: 'resume' })
+  world.sessionId = undefined
+  world.board = mine
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).not.toMatch(QUESTION)
+})
+
+test('a rename stays when the transcript cannot be read', async ($, on) => {
+  const { pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+  await wrote($, world, board())
+  world.names = ['locale fix']
+  await $.turn.complete(TURN)
+  expect(pulse().name).toBe('locale fix')
+
+  // The read fails (a long transcript runs out of time, say): the name stays.
+  world.names = []
+  await $.turn.complete(TURN)
+  expect(pulse().name).toBe('locale fix')
+  expect(await rowOn($)).toMatch(/^◆ lumen {2}locale fix/)
+
+  // Another chat in the process has a name of its own, or none.
+  world.sessionId = 's-0002'
+  await $.turn.complete(TURN)
+  expect(pulse('s-0002').name).toBeUndefined()
+})
+
+test('with no board file to watch, a tool call asks git nothing', async ($, on) => {
+  const { asked } = host($, on, { ...GIT, isOldGit: true })
+  await $.session.start(START)
+  await $.turn.complete(TURN)
+  const before = asked('git')
+  await $.tool.call({ tool: 'Bash', command: 'make test', agentId: 'a1' } as never)
+  await $.tool.call({ tool: 'Bash', command: PULSE } as never)
+  expect(asked('git')).toBe(before)
 })
