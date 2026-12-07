@@ -64,6 +64,16 @@ export type PulseRecord = {
    * is on screen, `closed` otherwise, and once the chat or the mod has ended.
    */
   pane?: View
+  /**
+   * The chat's own name as the person last set it (`/rename`), read afresh at
+   * every write; absent for a chat never renamed.
+   */
+  name?: string
+  /**
+   * The board this chat last wrote. Its `needsYou` is there only while it is
+   * still open: written by the chat's main conversation (never a subagent), in
+   * this process, and after the person's last prompt.
+   */
   board?: Board
 }
 
@@ -94,6 +104,15 @@ declare module 'claude-code' {
       autoOpened: string | null
       /** The chat in which the orc skill was loaded, which makes it an orc session. */
       orcSkill: string | null
+      /** When the person last sent the chat a prompt, by this mod's clock. */
+      prompted: Shaped<{ sessionId: string; at: number } | null>
+      /**
+       * The board text the chat's main conversation last wrote, seen around its
+       * own pulse Bash call, and when that call started.
+       */
+      vouched: Shaped<{ sessionId: string; text: string; at: number } | null>
+      /** Board texts a subagent's tool call was seen to write: never vouched for. */
+      foreign: Shaped<{ sessionId: string; texts: string[] } | null>
     }
   }
 }

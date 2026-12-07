@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { mock } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 // What every test of this mod starts from: an invented repository and the
 // stand-in for the engine and the machine. Invented names only: this
@@ -55,8 +56,25 @@ export const STATUS = '# branch.oid abc\n# branch.head feat/search\n# branch.ab 
 
 export type World = {
   env?: Record<string, string>
-  /** What `<git dir>/pulse.json` holds; absent for no file. */
+  /** What this chat's own `<git dir>/pulse/<id>.json` holds; absent for no file. */
   board?: string
+  /** What `<git dir>/pulse.json`, the file a pulse before 0.5.0 shared per worktree, holds. */
+  shared?: string
+  /**
+   * True to have each start and turn end that finds a board not yet written
+   * this way run the main conversation's own pulse call first, which writes
+   * it, as most tests of drawing and answering want. False, and only a pulse
+   * call the test makes (`world.next` and a tool call) writes one.
+   */
+  byMain?: boolean
+  /** What the next tool call carrying pulse's heredoc writes to this chat's board file. */
+  next?: string
+  /** The `/rename` lines the transcript holds, oldest first. */
+  names?: string[]
+  /** How long a tool call takes, on the test's clock. */
+  callMs?: number
+  /** True for a pulse before 0.5.0, whose call writes the file the worktree's chats share. */
+  shareOld?: boolean
   /** What `~/.claude/pulse/boards/<this chat's id>.json` holds; absent for no file. */
   loose?: string
   /** What `git status` prints; absent for a folder outside git. */
@@ -96,7 +114,7 @@ export type World = {
  * Stands in for the engine and the machine: git, gh, the disk, the clock, the
  * env. The world is read at each call, so a test changes it as it goes.
  */
-export const host = (on: On, given: World = {}) => {
+export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) => {
   // A copy, so what one test changes is not what the next one starts from.
   const world = { ...given }
   const writes = new Map<string, string>()
@@ -106,13 +124,15 @@ export const host = (on: On, given: World = {}) => {
   mock.env(on, { HOME, ...world.env })
   // The engine's own list of this mod's panes, which a person's close empties too.
   const panes = new Set<string>()
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', async (_, e) => (await byMain(), { cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('session.state', (_, e) => ({ status: e.status }) as never)
   // Every prompt a plugin submitted, as the session would take it.
   const prompts: { text: string; origin: unknown }[] = []
+  let promptedAt = -1
   on('prompt.submit', (_, e) => {
+    promptedAt = clock.now()
     if ((world.refusals ?? 0) > 0) {
       world.refusals = (world.refusals ?? 0) - 1
       throw new Error('refused')
@@ -150,7 +170,7 @@ export const host = (on: On, given: World = {}) => {
       isPlaced: world.unplaced === undefined,
     })),
   }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('turn.complete', async (_, e) => (e.agentId === undefined && (await byMain()), { text: e.answer }))
   on('session.id', () => ({ value: world.sessionId ?? SESSION }))
   on('session.cwd', () => ({ value: CWD }))
   on('session.info', () => ({
@@ -167,16 +187,53 @@ export const host = (on: On, given: World = {}) => {
       status,
     })) as never,
   }))
+  // The main conversation's own pulse call, writing `text` as this chat's board.
+  const says = async (text: string | undefined) => {
+    // Outside git, the file under the home folder.
+    if (world.status === undefined) world.loose = undefined
+    else if (world.shareOld === true) world.shared = undefined
+    else world.board = undefined
+    world.next = text
+    // A board is written after the prompt it follows, never in the same instant.
+    if (clock.now() <= promptedAt) await clock.advance(1)
+    await test$.tool.call({ tool: 'Bash', command: `cat > "$f" <<'PULSE'\n${text ?? ''}\nPULSE` } as never)
+  }
+  let said: string | undefined
+  const byMain = async () => {
+    const board = world.status === undefined ? world.loose : world.board
+    if (world.byMain !== true || board === undefined || board === said) return
+    said = board
+    await says(said)
+  }
+  const read: string[] = []
   on('fs.read', (_, e) => {
-    const loose = LOOSE.replace(SESSION, world.sessionId ?? SESSION)
+    read.push(e.path)
+    const sessionId = world.sessionId ?? SESSION
+    const loose = LOOSE.replace(SESSION, sessionId)
+    const own = `${GIT_DIR}/pulse/${sessionId}.json`
     const text =
-      e.path === `${GIT_DIR}/pulse.json`
+      e.path === own
         ? world.board
-        : e.path === loose
-          ? world.loose
-          : writes.get(e.path)
+        : e.path === `${GIT_DIR}/pulse.json`
+          ? world.shared
+          : e.path === loose
+            ? world.loose
+            : writes.get(e.path)
 
     return text === undefined ? { deny: 'ENOENT' } : { value: text }
+  })
+  // A tool call: the pulse skill's, carrying its heredoc, writes `world.next`.
+  on('tool.call', async (_, e) => {
+    const command = (e as { command?: unknown }).command
+    if (world.callMs !== undefined && world.callMs > 0) await clock.sleep(world.callMs)
+    if (typeof command === 'string' && /<<-?\s*['"]?PULSE\b/.test(command) && world.next !== undefined) {
+      if (world.status === undefined) world.loose = world.next
+      else if (world.shareOld === true) world.shared = world.next
+      else world.board = world.next
+      world.next = undefined
+    }
+
+    return { result: {} } as never
   })
   on('fs.write', (_, e) => {
     if (world.isReadOnly === true) return { deny: 'EROFS' }
@@ -197,6 +254,13 @@ export const host = (on: On, given: World = {}) => {
     })
     const [program, ...args] = e.argv
     if (e.init?.cwd !== CWD) return said(undefined)
+    if (program === 'grep') {
+      const lines = (world.names ?? []).map(customTitle =>
+        JSON.stringify({ type: 'custom-title', customTitle, sessionId: world.sessionId ?? SESSION }),
+      )
+
+      return said(args.at(-1) === TRANSCRIPT && lines.length > 0 ? `${lines.join('\n')}\n` : undefined)
+    }
     if (program === 'gh') {
       // Asked about the branch by name, never whichever is checked out by now.
       if (args.join(' ') !== 'pr view feat/search --json number,url,state,statusCheckRollup') {
@@ -219,6 +283,9 @@ export const host = (on: On, given: World = {}) => {
   return {
     world,
     clock,
+    says,
+    /** Every path the mod has read, in order. */
+    reads: () => [...read],
     asked: (program: string) => asked.filter(argv => argv[0] === program).length,
     /** A chat's record as last written, or undefined when nothing wrote it. */
     pulse: (sessionId = SESSION) => {
@@ -232,4 +299,4 @@ export const host = (on: On, given: World = {}) => {
   }
 }
 
-export const REPO = { status: STATUS, pr: JSON.stringify(PR), board: JSON.stringify(BOARD) }
+export const REPO = { status: STATUS, pr: JSON.stringify(PR), board: JSON.stringify(BOARD), byMain: true }

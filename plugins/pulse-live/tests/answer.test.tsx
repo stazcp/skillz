@@ -11,15 +11,17 @@ const ASKING = {
 const BUTTONS = '[1: Yes, behind a flag]  [2: no]'
 const AS_PERSON = { kind: 'plugin', name: 'pulse-live', asUser: true }
 
-/** The pane's last lines: the question and what stands under it. */
+/** The pane's last lines: the question and what stands under it; none when it asks nothing. */
 const asked = async ($: Parameters<typeof paneOn>[0]) => {
   const { lines } = await paneOn($)
+  const at = lines.findIndex(line => line.startsWith('Needs you: '))
 
-  return lines.slice(lines.findIndex(line => line.startsWith('Needs you: ')))
+  return at < 0 ? [] : lines.slice(at)
 }
+const NOTHING = 'Nothing to answer: the board has no question with answers to pick from.'
 
 test('pressing an answer sends exactly that answer as the next prompt, once', async ($, on) => {
-  const { prompts } = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const { prompts } = host($, on, { ...REPO, board: JSON.stringify(ASKING) })
   await $.turn.complete(TURN)
   await command($)
   expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', BUTTONS])
@@ -29,32 +31,31 @@ test('pressing an answer sends exactly that answer as the next prompt, once', as
   await ui.press({ key: 'answer-1' })
   expect(prompts).toEqual([{ text: 'Yes, behind a flag', origin: AS_PERSON }])
 
-  // The buttons give way to what was sent, so there is nothing to press twice.
+  // The answer is a prompt of the person's: the question is closed with it,
+  // so there is nothing to press twice.
   expect(await ui.findAll({ type: 'Button', text: /flag|no/ })).toHaveLength(0)
   await ui.unmount()
-  expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: Yes, behind a flag'])
+  expect(await asked($)).toEqual([])
 
-  // The command is told the same, whichever answer it names.
-  expect(await command($, 'answer 2')).toBe('Already sent: Yes, behind a flag.')
-  expect(await command($, 'answer 1')).toBe('Already sent: Yes, behind a flag.')
+  // The command finds nothing open, whichever answer it names.
+  expect(await command($, 'answer 2')).toBe(NOTHING)
+  expect(await command($, 'answer 1')).toBe(NOTHING)
   expect(prompts).toHaveLength(1)
 
-  // A turn end with the same question still open leaves it answered.
+  // A turn end with the same board still in the file does not open it again,
+  // while a turn runs or once it has ended.
   await $.turn.complete(TURN)
-  expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: Yes, behind a flag'])
-
-  // Nor does a refusal bring the buttons back: asked again while a turn
-  // runs, and again once it has ended, the question stays answered.
+  expect(await asked($)).toEqual([])
   await $.turn.start({ text: 'go', turnId: 't2' })
-  expect(await command($, 'answer 2')).toBe('Already sent: Yes, behind a flag.')
+  expect(await command($, 'answer 2')).toBe(NOTHING)
   await $.turn.complete({ ...TURN, turnId: 't2' })
-  expect(await command($, 'answer 2')).toBe('Already sent: Yes, behind a flag.')
-  expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: Yes, behind a flag'])
+  expect(await command($, 'answer 2')).toBe(NOTHING)
+  expect(await asked($)).toEqual([])
   expect(prompts).toHaveLength(1)
 })
 
 test('two presses at once send one answer', async ($, on) => {
-  const { prompts } = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const { prompts } = host($, on, { ...REPO, board: JSON.stringify(ASKING) })
   await $.turn.complete(TURN)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -64,7 +65,7 @@ test('two presses at once send one answer', async ($, on) => {
 })
 
 test('/pulse-live answer takes an offered answer by its number or its words, and nothing else', async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: JSON.stringify(ASKING) })
   await $.turn.complete(TURN)
   const offers = 'Not an answer the board offers. It offers: 1: Yes, behind a flag, 2: no.'
 
@@ -82,7 +83,7 @@ test('/pulse-live answer takes an offered answer by its number or its words, and
   expect(prompts).toEqual([])
   await clock.settle()
   expect(prompts).toEqual([{ text: 'Yes, behind a flag', origin: AS_PERSON }])
-  expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: Yes, behind a flag'])
+  expect(await asked($)).toEqual([])
 
   // The question changes underneath: the old answer no longer stands in the
   // way, and only the new answers are offered.
@@ -104,7 +105,7 @@ test('/pulse-live answer takes an offered answer by its number or its words, and
 })
 
 test('no answer is sent while a turn runs, and the pane says why', async ($, on) => {
-  const { clock, prompts } = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const { clock, prompts } = host($, on, { ...REPO, board: JSON.stringify(ASKING) })
   await $.turn.complete(TURN)
   await $.turn.start({ text: 'carry on', turnId: 't2' })
 
@@ -133,7 +134,7 @@ test('no answer is sent while a turn runs, and the pane says why', async ($, on)
 })
 
 test('a turn end this mod missed does not leave every answer refused', async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: JSON.stringify(ASKING) })
   await $.turn.complete(TURN)
 
   // The turn starts, and its end is never heard (the mod was off for it).
@@ -158,7 +159,7 @@ test('a turn end this mod missed does not leave every answer refused', async ($,
 })
 
 test('an answer that could not be sent says so and can be pressed again', async ($, on) => {
-  const { prompts, world } = host(on, { ...REPO, board: JSON.stringify(ASKING), isDeaf: true })
+  const { prompts, world } = host($, on, { ...REPO, board: JSON.stringify(ASKING), isDeaf: true })
   await $.turn.complete(TURN)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -171,29 +172,36 @@ test('an answer that could not be sent says so and can be pressed again', async 
   await ui.press({ key: 'answer-2' })
   await ui.unmount()
   expect(prompts).toEqual([{ text: 'no', origin: AS_PERSON }])
-  expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: no'])
+  expect(await asked($)).toEqual([])
 })
 
 test("a question is only answered by the chat whose record holds it", async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: JSON.stringify(ASKING) })
   await $.turn.complete(TURN)
   expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', BUTTONS])
 
+  // A pane drawn for this chat, with its buttons.
+  const drawn = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await drawn.findAll({ type: 'Button', text: /flag/ })).toHaveLength(1)
+
   // Another chat takes the process's place while the old record is still
-  // what is kept (a write that slipped past the chat's end, say): its
-  // question is not this chat's to answer, by button or by command.
+  // what is kept (a write that slipped past the chat's end, say): the record
+  // is not drawn for it, so a new pane has no buttons; and its question is
+  // not this chat's to answer, by a press on the pane drawn before or by
+  // command.
   world.sessionId = 's-0002'
+  await drawn.press({ key: 'answer-1' })
+  await drawn.unmount()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'answer-1' })
+  expect(await ui.findAll({ type: 'Button', text: /flag|no/ })).toHaveLength(0)
   await ui.unmount()
-  const nothing = 'Nothing to answer: the board has no question with answers to pick from.'
-  expect(await command($, 'answer 1')).toBe(nothing)
+  expect(await command($, 'answer 1')).toBe(NOTHING)
   await clock.settle()
   expect(prompts).toEqual([])
 })
 
 test('a prompt the engine refuses once is sent once, and one it keeps refusing is not', async ($, on) => {
-  const { prompts, world } = host(on, { ...REPO, board: JSON.stringify(ASKING), refusals: 1 })
+  const { prompts, world } = host($, on, { ...REPO, board: JSON.stringify(ASKING), refusals: 1 })
   await $.turn.complete(TURN)
 
   // An engine from before a prompt could carry the person's act refuses the
@@ -202,7 +210,7 @@ test('a prompt the engine refuses once is sent once, and one it keeps refusing i
   await ui.press({ key: 'answer-1' })
   await ui.unmount()
   expect(prompts).toEqual([{ text: 'Yes, behind a flag', origin: AS_PERSON }])
-  expect(await asked($)).toEqual(['Needs you: Ship filters behind a flag?', 'sent: Yes, behind a flag'])
+  expect(await asked($)).toEqual([])
 
   // Refused both ways, nothing is sent and the buttons are back.
   world.board = JSON.stringify({ ...ASKING, needsYou: { question: 'Merge now?', answers: ['merge', 'wait'] } })
@@ -216,7 +224,7 @@ test('a prompt the engine refuses once is sent once, and one it keeps refusing i
 })
 
 test('a question with no answers to pick from has no buttons', async ($, on) => {
-  const { prompts, world } = host(on, REPO)
+  const { prompts, world } = host($, on, REPO)
   const nothing = 'Nothing to answer: the board has no question with answers to pick from.'
 
   // No answers listed, or only blank ones: the question alone.
@@ -238,7 +246,7 @@ test('a question with no answers to pick from has no buttons', async ($, on) => 
 })
 
 test('answers past nine are pressed by pointer, and a number names a place, never an answer', async ($, on) => {
-  const { clock, prompts, world } = host(on, REPO)
+  const { clock, prompts, world } = host($, on, REPO)
   const answers = Array.from({ length: 11 }, (_, i) => `option ${i + 1}`)
   world.board = JSON.stringify({ ...ASKING, needsYou: { question: 'Which?', answers } })
   await $.turn.complete(TURN)
@@ -264,7 +272,7 @@ test('answers past nine are pressed by pointer, and a number names a place, neve
 })
 
 test('an answer too long to show whole on its button is not offered', async ($, on) => {
-  const { clock, prompts, world } = host(on, REPO)
+  const { clock, prompts, world } = host($, on, REPO)
   // Forty cells fit; one more would be cut on the button and sent in full.
   const fits = 'Yes, behind a flag, for the beta group x'
   const long = `Yes, behind a flag ${'and also something nobody would read '.repeat(2)}`
@@ -283,7 +291,7 @@ test('an answer too long to show whole on its button is not offered', async ($, 
 })
 
 test('an answer the prompt would read as more than words is never offered', async ($, on) => {
-  const { clock, prompts, world } = host(on, REPO)
+  const { clock, prompts, world } = host($, on, REPO)
   const unsafe = [
     '!rm -rf build',
     '/clear',
@@ -345,7 +353,7 @@ test('an answer the prompt would read as more than words is never offered', asyn
 })
 
 test('the row says how to answer when there is room for it', async ($, on) => {
-  const made = host(on, { ...REPO, board: JSON.stringify(ASKING) })
+  const made = host($, on, { ...REPO, board: JSON.stringify(ASKING) })
   const { world } = made
   await $.turn.complete(TURN)
   const row = '◆ lumen  Search rework  ✔3 ▶1 ✖1 ·1  needs you: Ship filters behind a flag?'
@@ -354,11 +362,11 @@ test('the row says how to answer when there is room for it', async ($, on) => {
   // One cell short, the question is not cut to make room for it.
   expect(await rowOn($, { bodyColumns: 97 })).toBe(row)
 
-  // Once answered, the row no longer says how.
+  // Once answered, the row asks nothing.
   const { clock } = made
   expect(await command($, 'answer 1')).toBe('sending: Yes, behind a flag')
   await clock.settle()
-  expect(await rowOn($, { bodyColumns: 120 })).toBe(row)
+  expect(await rowOn($, { bodyColumns: 120 })).toBe('◆ lumen  Search rework  ✔3 ▶1 ✖1 ·1')
 
   // No answers to pick from, nothing to say about answering.
   world.board = JSON.stringify({ ...ASKING, needsYou: { question: ASKING.needsYou.question, answers: [] } })

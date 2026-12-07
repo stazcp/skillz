@@ -26,7 +26,7 @@ const hide = async ($: Parameters<typeof paneOn>[0]) => {
 }
 
 test('opening the pane on a chat with no board asks for one, once, as the person', async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: undefined })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: undefined })
   await $.session.start(START)
   await clock.settle()
 
@@ -61,7 +61,7 @@ test('opening the pane on a chat with no board asks for one, once, as the person
 })
 
 test("another chat's board is no board: opening the pane asks for this chat's", async ($, on) => {
-  const { clock, prompts } = host(on, { ...REPO, board: JSON.stringify({ ...BUSY, sessionId: 's-0009' }) })
+  const { clock, prompts } = host($, on, { ...REPO, board: JSON.stringify({ ...BUSY, sessionId: 's-0009' }) })
   await $.turn.complete(TURN)
 
   expect(await command($)).toBe(ASKED)
@@ -70,7 +70,7 @@ test("another chat's board is no board: opening the pane asks for this chat's", 
 })
 
 test('outside git the pane asks too, and draws the board pulse keeps under the home folder', async ($, on) => {
-  const { clock, prompts, world } = host(on, {})
+  const { clock, prompts, world } = host($, on, {})
   await $.turn.complete(TURN)
 
   expect(await command($)).toBe(ASKED)
@@ -84,7 +84,7 @@ test('outside git the pane asks too, and draws the board pulse keeps under the h
 })
 
 test('nothing is asked while a turn runs, and the reason goes when it ends', async ($, on) => {
-  const { clock, prompts } = host(on, { ...REPO, board: undefined })
+  const { clock, prompts } = host($, on, { ...REPO, board: undefined })
   await $.turn.complete(TURN)
   await $.turn.start({ text: 'carry on', turnId: 't2' })
 
@@ -102,7 +102,7 @@ test('nothing is asked while a turn runs, and the reason goes when it ends', asy
 })
 
 test('background agents keep the session busy, and that holds back no ask and no answer', async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: undefined, doing: 'busy' })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: undefined, doing: 'busy' })
 
   // The engine says busy, but no main turn has started: agents are out.
   await $.session.start(START)
@@ -120,7 +120,7 @@ test('background agents keep the session busy, and that holds back no ask and no
 })
 
 test('a main turn whose end was missed holds nothing back once the session says it is idle', async ($, on) => {
-  const { clock, prompts } = host(on, { ...REPO, board: undefined })
+  const { clock, prompts } = host($, on, { ...REPO, board: undefined })
   await $.turn.complete(TURN)
 
   // The turn starts, and its end is never heard (the mod was off for it).
@@ -137,7 +137,7 @@ test('a main turn whose end was missed holds nothing back once the session says 
 })
 
 test('an ask that waits on the command is dropped when things change before it goes', async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: undefined })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: undefined })
   await $.turn.complete(TURN)
 
   // A turn starts between the command and the send.
@@ -164,7 +164,7 @@ test('an ask that waits on the command is dropped when things change before it g
 })
 
 test('the ask goes with the command as its consent, and without on an engine that refuses that', async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: undefined })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: undefined })
   await $.turn.complete(TURN)
 
   // Taken as it is, consent and all.
@@ -188,7 +188,7 @@ test('the ask goes with the command as its consent, and without on an engine tha
 })
 
 test('an ask that is not taken, or brings no board, says why, and the next opening asks again', async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: undefined, refusals: 2 })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: undefined, refusals: 2 })
   await $.turn.complete(TURN)
 
   // Refused with consent and without: nothing went, and the next opening may ask.
@@ -226,7 +226,7 @@ test('an ask that is not taken, or brings no board, says why, and the next openi
 })
 
 test('a chat with no record, or a pane nothing draws, asks for nothing', async ($, on) => {
-  const { clock, prompts, world } = host(on, { ...REPO, board: undefined, isHosted: true })
+  const { clock, prompts, world } = host($, on, { ...REPO, board: undefined, isHosted: true })
 
   // A hosted session has no record, so the pane could never show a board.
   expect(await command($)).toBe(SHOWN)
@@ -243,7 +243,7 @@ test('a chat with no record, or a pane nothing draws, asks for nothing', async (
 })
 
 test('the record says how the pane stands the moment it changes', async ($, on) => {
-  const { clock, pulse, world } = host(on, { ...REPO, board: JSON.stringify(BUSY) })
+  const { clock, pulse, world } = host($, on, { ...REPO, board: JSON.stringify(BUSY) })
   await $.session.start(START)
   await clock.settle()
   expect(pulse().pane).toBe('closed')
@@ -290,7 +290,7 @@ test('the record says how the pane stands the moment it changes', async ($, on) 
 })
 
 test('an open pane shows a board written mid-turn, and stops looking once it is hidden', async ($, on) => {
-  const { clock, pulse, world } = host(on, { ...REPO, board: undefined })
+  const { clock, pulse, world } = host($, on, { ...REPO, board: undefined })
   await $.turn.complete(TURN)
   await command($)
   await clock.settle()
@@ -316,7 +316,7 @@ test('an open pane shows a board written mid-turn, and stops looking once it is 
 })
 
 test('after a /clear the new chat\'s record says how the pane actually stands', async ($, on) => {
-  const { panes, pulse, world } = host(on, { ...REPO, board: JSON.stringify(BUSY) })
+  const { panes, pulse, world } = host($, on, { ...REPO, board: JSON.stringify(BUSY) })
   await $.turn.complete(TURN)
   await command($)
   expect(pulse().pane).toBe('full')

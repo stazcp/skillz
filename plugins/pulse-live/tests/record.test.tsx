@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { BOARD, CWD, FILE, PR, REPO, SESSION, START, STATUS, TRANSCRIPT, TURN, host } from './host'
 
 test('a turn end writes the board and the free facts to one file per chat', async ($, on) => {
-  const { clock, pulse, writes } = host(on, {
+  const { clock, pulse, writes } = host($, on, {
     ...REPO,
     env: { CMUX_WORKSPACE_ID: 'ws-1', CMUX_SURFACE_ID: 'sf-1' },
   })
@@ -42,7 +42,7 @@ test('a turn end writes the board and the free facts to one file per chat', asyn
 })
 
 test('nothing waits for gh: the record is there first, and the PR joins it', async ($, on) => {
-  const { clock, pulse } = host(on, { ...REPO, ghMs: 5_000 })
+  const { clock, pulse } = host($, on, { ...REPO, ghMs: 5_000 })
 
   // Start and turn end both come back while `gh` is still out.
   expect(await $.session.start(START)).toEqual({ cwd: CWD })
@@ -58,7 +58,7 @@ test('nothing waits for gh: the record is there first, and the PR joins it', asy
 })
 
 test('gh is asked at most once a minute however fast the turns come', async ($, on) => {
-  const { asked, clock, pulse } = host(on, REPO)
+  const { asked, clock, pulse } = host($, on, REPO)
 
   await $.session.start(START)
   await $.turn.complete(TURN)
@@ -77,7 +77,7 @@ test('gh is asked at most once a minute however fast the turns come', async ($, 
 })
 
 test('a branch with no PR has no pr, and a gh that fails keeps the last answer', async ($, on) => {
-  const { asked, clock, pulse, world } = host(on, { status: STATUS })
+  const { asked, clock, pulse, world } = host($, on, { status: STATUS })
 
   await $.turn.complete(TURN)
   await $.turn.complete(TURN)
@@ -113,7 +113,7 @@ test('a branch with no PR has no pr, and a gh that fails keeps the last answer',
 })
 
 test('a subagent turn writes nothing, and how the main turn ended is kept', async ($, on) => {
-  const { clock, pulse, writes } = host(on, REPO)
+  const { clock, pulse, writes } = host($, on, REPO)
 
   await $.turn.complete({ ...TURN, agentId: 'a1' })
   expect(writes.size).toBe(0)
@@ -133,7 +133,7 @@ test('a subagent turn writes nothing, and how the main turn ended is kept', asyn
 
 test('a start with a record on disk keeps how its last turn ended', async ($, on) => {
   const auto = { turn: 'error', agentsOut: 0, lastTurnAt: '2026-01-01T09:00:00.000Z' }
-  const { pulse } = host(on, { ...REPO, record: JSON.stringify({ v: 1, sessionId: SESSION, auto }) })
+  const { pulse } = host($, on, { ...REPO, record: JSON.stringify({ v: 1, sessionId: SESSION, auto }) })
 
   // A resumed chat, or this mod reloading: no turn ended, so the old end stands.
   await $.session.start(START)
@@ -146,7 +146,7 @@ test('a start with a record on disk keeps how its last turn ended', async ($, on
 })
 
 test('another chat in the same process does not inherit how the last one ended', async ($, on) => {
-  const { clock, pulse, world } = host(on, REPO)
+  const { clock, pulse, world } = host($, on, REPO)
 
   await $.turn.complete({ ...TURN, reason: 'aborted', isAborted: true })
   await clock.settle()
@@ -166,14 +166,14 @@ test('another chat in the same process does not inherit how the last one ended',
 })
 
 test('a part-written record on disk is no record: the chat is idle since it started', async ($, on) => {
-  const { pulse } = host(on, { ...REPO, record: '{"v": 1, "auto": {"turn": "abor' })
+  const { pulse } = host($, on, { ...REPO, record: '{"v": 1, "auto": {"turn": "abor' })
 
   await $.session.start(START)
   expect(pulse().auto).toMatchObject({ turn: 'idle', lastTurnAt: '2026-01-01T12:00:00.000Z' })
 })
 
 test('a session start writes the record before any turn', async ($, on) => {
-  const { pulse } = host(on, REPO)
+  const { pulse } = host($, on, REPO)
 
   expect(await $.session.start(START)).toEqual({ cwd: CWD })
   expect(pulse()).toMatchObject({
@@ -185,7 +185,7 @@ test('a session start writes the record before any turn', async ($, on) => {
 })
 
 test('outside git the record has no board, no git facts, and gh is not asked', async ($, on) => {
-  const { asked, clock, pulse } = host(on, { board: JSON.stringify(BOARD), pr: JSON.stringify(PR) })
+  const { asked, clock, pulse } = host($, on, { board: JSON.stringify(BOARD), pr: JSON.stringify(PR) })
 
   await $.turn.complete(TURN)
   await clock.settle()
@@ -204,7 +204,7 @@ test('outside git the record has no board, no git facts, and gh is not asked', a
 })
 
 test("outside git the board is the one pulse keeps for this chat under the home folder", async ($, on) => {
-  const { asked, clock, pulse, world } = host(on, { loose: JSON.stringify(BOARD) })
+  const { asked, clock, pulse, world } = host($, on, { loose: JSON.stringify(BOARD), byMain: true })
 
   await $.turn.complete(TURN)
   await clock.settle()
@@ -233,7 +233,7 @@ test("outside git the board is the one pulse keeps for this chat under the home 
 })
 
 test('inside a repository the board is the git directory\'s, never the one under the home folder', async ($, on) => {
-  const { pulse, world } = host(on, { ...REPO, board: undefined, loose: JSON.stringify(BOARD) })
+  const { pulse, world } = host($, on, { ...REPO, board: undefined, loose: JSON.stringify(BOARD) })
 
   await $.turn.complete(TURN)
   expect('board' in pulse()).toBe(false)
@@ -245,7 +245,7 @@ test('inside a repository the board is the git directory\'s, never the one under
 })
 
 test('a git too old to give absolute paths keeps the branch facts and leaves the board out', async ($, on) => {
-  const { clock, pulse } = host(on, { ...REPO, isOldGit: true })
+  const { clock, pulse } = host($, on, { ...REPO, isOldGit: true })
 
   await $.turn.complete(TURN)
   await clock.settle()
@@ -256,7 +256,7 @@ test('a git too old to give absolute paths keeps the branch facts and leaves the
 })
 
 test('a detached HEAD has no branch and no PR', async ($, on) => {
-  const { asked, clock, pulse } = host(on, {
+  const { asked, clock, pulse } = host($, on, {
     ...REPO,
     status: '# branch.oid abc\n# branch.head (detached)\n',
   })
@@ -270,7 +270,7 @@ test('a detached HEAD has no branch and no PR', async ($, on) => {
 })
 
 test('a board file that is not a board is left out, and a loose one is held to the shape', async ($, on) => {
-  const { pulse, world } = host(on, REPO)
+  const { pulse, world } = host($, on, REPO)
 
   for (const board of ['{"title": "Search rew', '[]', 'null', '{"title": 3, "units": []}', '{"title": "x"}']) {
     world.board = board
@@ -308,7 +308,7 @@ test('a board file that is not a board is left out, and a loose one is held to t
 })
 
 test("a record carries its own chat's board, never another's", async ($, on) => {
-  const { pulse, world } = host(on, REPO)
+  const { pulse, world } = host($, on, REPO)
 
   // The worktree's board was written by another chat, or by a pulse from
   // before boards said who wrote them: its question is not this chat's.
@@ -332,7 +332,7 @@ test("a record carries its own chat's board, never another's", async ($, on) => 
 })
 
 test('a running turn is in the record from its start to its end', async ($, on) => {
-  const { clock, pulse } = host(on, REPO)
+  const { clock, pulse } = host($, on, REPO)
   await $.session.start(START)
   expect(pulse().auto.turn).toBe('idle')
   expect('turnStartedAt' in pulse().auto).toBe(false)
@@ -365,7 +365,7 @@ test('a running turn is in the record from its start to its end', async ($, on) 
 
 test('a record left saying working is not believed at the next start', async ($, on) => {
   const auto = { turn: 'working', turnStartedAt: '2026-01-01T09:00:00.000Z', agentsOut: 0, lastTurnAt: '2026-01-01T08:00:00.000Z' }
-  const { pulse } = host(on, { ...REPO, record: JSON.stringify({ v: 1, sessionId: SESSION, auto }) })
+  const { pulse } = host($, on, { ...REPO, record: JSON.stringify({ v: 1, sessionId: SESSION, auto }) })
 
   // The process that was running that turn is gone: this one has none running.
   await $.session.start(START)
@@ -374,7 +374,7 @@ test('a record left saying working is not believed at the next start', async ($,
 })
 
 test('a chat that ends says so in its record, and points at no terminal', async ($, on) => {
-  const { clock, pulse, writes } = host(on, {
+  const { clock, pulse, writes } = host($, on, {
     ...REPO,
     ghMs: 5_000,
     env: { CMUX_WORKSPACE_ID: 'ws-1', CMUX_SURFACE_ID: 'sf-1' },
@@ -429,7 +429,7 @@ test('a chat that ends says so in its record, and points at no terminal', async 
 })
 
 test('a hosted session writes nothing', async ($, on) => {
-  const { asked, clock, writes } = host(on, { ...REPO, isHosted: true })
+  const { asked, clock, writes } = host($, on, { ...REPO, isHosted: true })
 
   await $.session.start(START)
   expect((await $.turn.complete(TURN)).text).toBe('done')
@@ -439,7 +439,7 @@ test('a hosted session writes nothing', async ($, on) => {
 })
 
 test('a write that fails changes nothing about the turn or the start', async ($, on) => {
-  const { clock, world, pulse, writes } = host(on, { ...REPO, isReadOnly: true })
+  const { clock, world, pulse, writes } = host($, on, { ...REPO, isReadOnly: true })
 
   expect(await $.session.start(START)).toEqual({ cwd: CWD })
   expect((await $.turn.complete(TURN)).text).toBe('done')

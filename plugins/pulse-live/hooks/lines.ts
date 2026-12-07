@@ -229,9 +229,12 @@ const headOf = (held: PulseRecord): Span => ({
   isBold: true,
 })
 
-/** The board's title, unless it only says the product over again. */
+/**
+ * The chat's name as the person last set it, else the board's title, unless
+ * it only says the product over again.
+ */
 const titleOf = (held: PulseRecord) => {
-  const title = flat(held.board?.title ?? '')
+  const title = flat(held.name ?? held.board?.title ?? '')
 
   return title.toLowerCase() === flat(held.product).toLowerCase() ? '' : title
 }

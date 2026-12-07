@@ -100,17 +100,18 @@ lines or a small list, then stop. Offer nothing further unless asked.
 ## Keep the board in a file
 
 Other tools (a status row, a board pane) show the board without asking you,
-so the board also lives in a file: inside a git repository, `pulse.json` in
-the repository's git directory; outside one, this chat's own file under
-`~/.claude/pulse/boards/`. Write it in one Bash call every time you print
+so the board also lives in a file of this chat's own: inside a git
+repository, under `pulse/` in the repository's git directory; outside one,
+under `~/.claude/pulse/boards/`. Write it in one Bash call every time you print
 the board, before you print: when the user asks for it, changed or not (a
 reprint with `no change since` too), and when you print on your own because
 it changed. A pane may be waiting on that file.
 
 ```sh
 id="${CLAUDE_CODE_SESSION_ID:-}"; case "$id" in *[!A-Za-z0-9_-]*) id= ;; esac
-if g="$(git rev-parse --git-dir 2>/dev/null)"; then f="$g/pulse.json"
-elif [ -n "$id" ] && mkdir -p "$HOME/.claude/pulse/boards"; then f="$HOME/.claude/pulse/boards/$id.json"
+if [ -z "$id" ]; then f=
+elif g="$(git rev-parse --git-dir 2>/dev/null)"; then mkdir -p "$g/pulse" && f="$g/pulse/$id.json" || f=
+elif mkdir -p "$HOME/.claude/pulse/boards"; then f="$HOME/.claude/pulse/boards/$id.json"
 else f=; fi
 [ -n "$f" ] && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$f" <<'PULSE' && r="$HOME/.claude/pulse/sessions/$id.json" && [ -n "$id" ] && grep -Eq '"pane": *"(full|compact)"' "$r" 2>/dev/null && ! grep -q '"endedAt"' "$r" && echo pane; :
 {"v":1,"sessionId":"__SESSION__","title":"Checkout rework","writtenAt":"__NOW__",
@@ -141,12 +142,18 @@ PULSE
   the one picked back as the user's reply, so each is a few words on one
   line, 40 characters at most (20 in a script written wide, such as Chinese
   or Japanese), and none starts with `/`, `!` or `#`.
-- **Only those two places.** Inside a git repository the path is the one
-  `git rev-parse --git-dir` prints, so each worktree keeps its own board and
-  nothing is ever committed. Outside one it is
+- **Only those two places.** Inside a git repository the path is
+  `pulse/<this chat's id>.json` under the directory `git rev-parse --git-dir`
+  prints, so each chat in each worktree keeps its own board and nothing is
+  ever committed. Outside one it is
   `~/.claude/pulse/boards/<this chat's id>.json`; with no chat id the command
   writes nothing. Never write the file anywhere else, and never into the
   working tree.
+- **Only the main conversation writes it.** A subagent shares the chat's id,
+  so a board it wrote would stand as the chat's: when you are running as a
+  subagent (started by the Agent tool, or as a workflow's agent), print the
+  board and skip the command. A tool that shows the board ignores a
+  subagent's write anyway, but its question would no longer show.
 - **Say nothing about it.** Not that the file was written, and not that it
   was not. If the call is refused or fails, print the board as usual and do
   not try again until the board next changes.
