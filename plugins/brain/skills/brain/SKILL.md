@@ -168,7 +168,11 @@ Where it is silent, match a neighbouring note: read one before writing.
   contain `'`). Leave out `[ ] # ^ | \ / :`.
 - **Body**: a `# Title`, then the substance in short sections or bullets.
   Link related notes as `[[basename]]`, and PRs and issues as full URLs.
-- **Dates are absolute** (`2026-10-25`), never "yesterday".
+- **Dates are absolute** (`2026-10-25`), never "yesterday". When appending or
+  editing, turn any relative date you write ("this week") into `YYYY-MM-DD`.
+- **Every `[[basename]]` you write must resolve.** Check each with the Glob
+  tool, `**/<basename>.md` in `<vault>`; fix or unbracket one that doesn't.
+  Only touch text you just wrote.
 - **Status** (`status: unverified | provisional | superseded`) only when one
   applies. A superseded note links its replacement in the body.
 
@@ -177,7 +181,8 @@ Where it is silent, match a neighbouring note: read one before writing.
 1. **Append before creating.** Search for an existing note on the same
    topic with the Grep tool, not a shell grep (terms contain `'` or start
    with `-`): path `<vault>`, glob `*.md`, case-insensitive, files only, the
-   key term's regex characters escaped. If one fits, extend it the way the spec says (a dated `## YYYY-MM-DD` section
+   key term's regex characters escaped. Also look for a similar title: Glob
+   `**/*<word>*.md` for 1-2 key words, as typed and capitalised. If one fits, extend it the way the spec says (a dated `## YYYY-MM-DD` section
    by default) rather than making a near-duplicate.
 2. **Pick the folder** by the spec's filing rules. If it points at index
    notes inside the vault (a root index, area Home notes), read those: the
