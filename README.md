@@ -291,10 +291,11 @@ and detail only when you ask for a row.
 
 It also keeps the board in a file, stamped with the chat that wrote it, so
 other tools can show it, one file per chat: `pulse/<session id>.json` under
-`$TMPDIR` (`/tmp/pulse-<user id>/` with none), which the sandbox always lets
-it write (never committed, and never in `.git` or `~/.claude`, which the
-sandbox protects). The folder is made for you alone (mode 700), and a folder
-someone else could reach into gets nothing written. Only the main conversation
+`$TMPDIR`, which the sandbox always lets it write, when that folder is yours
+alone (macOS's and the sandbox's are), else under
+`${XDG_CACHE_HOME:-$HOME/.cache}`; never committed, and never in `.git` or
+`~/.claude`, which the sandbox protects. It never writes into a folder
+another user can write: `pulse/` is made for you alone (mode 700). Only the main conversation
 writes it, never a subagent. That write is one Bash command:
 a session that asks before running Bash asks for it too, and when it is
 refused pulse prints the board and skips the file. While

@@ -58,6 +58,9 @@ export const PR = {
 }
 export const STATUS = '# branch.oid abc\n# branch.head feat/search\n# branch.ab +2 -0\n1 .M N... a.ts\n? b.ts\n'
 
+/** One path as `ls -ldn` shows it; a link shows its own line, ending where it leads. */
+export type Listed = { mode?: string; uid?: number; isLink?: boolean }
+
 export type World = {
   env?: Record<string, string>
   /** What this chat's own `<git dir>/pulse/<id>.json` holds; absent for no file. */
@@ -87,12 +90,14 @@ export type World = {
    */
   isTmp?: boolean
   tmp?: string
-  /** Where pulse 0.6.0's call says it wrote, when not `tmpOf`: `/tmp/pulse-<uid>/…` with no `$TMPDIR`. */
+  /** Where pulse 0.6.0's call says it wrote, when not `tmpOf`: under the cache folder, say. */
   tmpAt?: string
-  /** The board's folder as `ls -ldn` shows it; a folder only the person can use, theirs, by default. */
-  tmpDir?: { mode?: string; uid?: number }
-  /** The board file as `ls -ldn` and `$.fs.stat` show it; a plain file of the person's own by default. */
-  tmpFile?: { mode?: string; uid?: number; isLink?: boolean }
+  /** The folder the board's `pulse` folder is in, as `ls -ldn` shows it; the person's alone by default. */
+  tmpBase?: Listed
+  /** The board's `pulse` folder as `ls -ldn` shows it; the person's alone by default. */
+  tmpDir?: Listed
+  /** The board file as `ls -ldn` shows it; a plain file of the person's own by default. */
+  tmpFile?: Listed
   /** What `id -u` answers: the person's user id. */
   uid?: number
   /** What a pulse 0.6.0 call prints in place of its own `pulse-board:` line. */
@@ -234,39 +239,24 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
   // Where this chat's board is under tmp, and its folder.
   const tmpAtOf = () => world.tmpAt ?? tmpOf(world.sessionId ?? SESSION)
   const UID = 501
-  const fileOf = () => ({ mode: '-rw-------', uid: world.uid ?? UID, isLink: false, ...world.tmpFile })
-  const dirOf = () => ({ mode: 'drwx------', uid: world.uid ?? UID, ...world.tmpDir })
-  /** `ls -ldn` of one path: the folder or the file under tmp, else none. */
+  /** `ls -ldn` of one path: the board file, its folder or that folder's parent; else none. */
   const lsOf = (path: string) => {
-    const at = tmpAtOf()
     if (world.isTmp !== true) return undefined
-    if (path === at.slice(0, at.lastIndexOf('/'))) {
-      const { mode, uid } = dirOf()
-
-      return `${mode}  3 ${uid}  20  96 Jan  1 12:00 ${path}`
-    }
-    if (path !== at || world.tmp === undefined) return undefined
-    const { mode, uid, isLink } = fileOf()
+    const file = tmpAtOf()
+    const dir = file.slice(0, file.lastIndexOf('/'))
+    const base = dir.slice(0, dir.lastIndexOf('/'))
+    const [kind, given] =
+      path === file ? (['-rw-------', world.tmpFile] as const)
+      : path === dir ? (['drwx------', world.tmpDir] as const)
+      : path === base ? (['drwx------', world.tmpBase] as const)
+      : []
+    if (kind === undefined || (path === file && world.tmp === undefined)) return undefined
+    const { mode = kind, uid = world.uid ?? UID, isLink = false } = given ?? {}
 
     return isLink
-      ? `lrwxr-xr-x  1 ${uid}  20  20 Jan  1 12:00 ${path} -> ${HOME}/.zshrc`
-      : `${mode}  1 ${uid}  20  ${world.tmp.length} Jan  1 12:00 ${path}`
+      ? `lrwxr-xr-x  1 ${uid}  20  20 Jan  1 12:00 ${path} -> ${HOME}/elsewhere`
+      : `${mode}  1 ${uid}  20  96 Jan  1 12:00 ${path}`
   }
-  on('fs.stat', (_, e) => {
-    if (e.path !== tmpAtOf() || world.tmp === undefined) return { deny: 'ENOENT' }
-    const file = fileOf()
-
-    return {
-      value: {
-        kind: 'file',
-        size: world.tmp.length,
-        mtimeMs: NOON,
-        isLink: file.isLink,
-        // A new file, or the same one changed, is a new version.
-        version: 1 + [...JSON.stringify([world.tmp, file])].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 1e9, 0),
-      },
-    } as never
-  })
   on('fs.read', (_, e) => {
     read.push(e.path)
     const sessionId = world.sessionId ?? SESSION

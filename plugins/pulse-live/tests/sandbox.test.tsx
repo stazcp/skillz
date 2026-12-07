@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { BUSY, END, rowOn } from './draw'
 import type { Engine } from './draw'
-import { FILE, GIT_DIR, SESSION, START, STATUS, TURN, host, tmpOf } from './host'
+import { FILE, GIT_DIR, HOME, SESSION, START, STATUS, TURN, host, tmpOf } from './host'
 
 // Pulse 0.6.0 writes the board under its own `$TMPDIR`, which the sandbox
 // always lets it write, and prints where; this mod's `$TMPDIR` is not the
@@ -125,7 +125,7 @@ for (const [what, printed] of [
   ['another chat', `pulse-board: ${tmpOf('s-0009')}\n`],
   ['a relative path', `pulse-board: tmp/pulse/${SESSION}.json\n`],
   ['a path that climbs out', `pulse-board: /tmp/../etc/pulse/${SESSION}.json\n`],
-  ['a user folder outside /tmp', `pulse-board: /home/tester/pulse-501/${SESSION}.json\n`],
+  ['a folder named for a user id', `pulse-board: /tmp/pulse-501/${SESSION}.json\n`],
 ] as const) {
   test(`a printed path to ${what} is not taken`, async ($, on) => {
     const { pulse, reads, world } = host($, on, { ...SANDBOXED, printed })
@@ -159,17 +159,21 @@ test('a /clear starts the next chat with no board path of its own', async ($, on
   expect(pulse('s-0002').board).toBeUndefined()
 })
 
-// A board under a shared `/tmp` could be another person's to plant or swap:
-// the mod reads it only from a folder of the person's own that no one else
-// can enter (mode 700, not a link), as a plain file of their own.
+// A board under a shared folder such as `/tmp` could be another user's to
+// plant or swap: the mod reads it only as a plain file of the person's own,
+// in a `pulse` folder and a folder above it that are the person's own, real
+// folders, that no group or other user can write.
 for (const [what, given] of [
-  ['a board file that is a symbolic link', { tmpFile: { isLink: true } }],
+  ['a board file that is a link', { tmpFile: { isLink: true } }],
   ['a board file someone else owns', { tmpFile: { uid: 502 } }],
-  ['a board folder someone else owns', { tmpDir: { uid: 0 } }],
-  ['a board folder others can enter', { tmpDir: { mode: 'drwxrwxrwt' } }],
-  ['a board folder others can read', { tmpDir: { mode: 'drwxr-xr-x' } }],
-  ['a board folder that is a symbolic link', { tmpDir: { mode: 'lrwxr-xr-x' } }],
-  ['a board folder with an access list', { tmpDir: { mode: 'drwx------+' } }],
+  ['a pulse folder that is a link', { tmpDir: { isLink: true } }],
+  ['a pulse folder someone else owns', { tmpDir: { uid: 502 } }],
+  ['a pulse folder others in its group can write', { tmpDir: { mode: 'drwxrwxr-x' } }],
+  ['a pulse folder everyone can write', { tmpDir: { mode: 'drwxrwxrwt' } }],
+  ['a folder above it that is a link', { tmpBase: { isLink: true } }],
+  ['a folder above it that is shared, like /tmp', { tmpBase: { mode: 'drwxrwxrwt', uid: 0 } }],
+  ['a folder above it someone else owns', { tmpBase: { uid: 502 } }],
+  ['a folder above it others in its group can write', { tmpBase: { mode: 'drwxrwxr-x' } }],
 ] as const) {
   test(`${what} is never read`, async ($, on) => {
     const { pulse, reads, world } = host($, on, { ...SANDBOXED, ...given })
@@ -181,6 +185,13 @@ for (const [what, given] of [
     expect(reads()).not.toContain(tmpOf())
   })
 }
+
+test('a pulse folder others can only read is read', async ($, on) => {
+  const { pulse, world } = host($, on, { ...SANDBOXED, tmpDir: { mode: 'drwxr-xr-x' } })
+  await $.session.start(START)
+  await wrote($, world, board())
+  expect(pulse().board.needsYou.question).toBe('Fix locale here or later?')
+})
 
 test('a board swapped for a link after it was taken is not read again', async ($, on) => {
   const { pulse, reads, world } = host($, on, SANDBOXED)
@@ -196,21 +207,26 @@ test('a board swapped for a link after it was taken is not read again', async ($
   expect(pulse().board?.title).not.toBe('Planted')
 })
 
-test('with no TMPDIR, a board under /tmp/pulse-<own uid> shows', async ($, on) => {
-  const { pulse, world } = host($, on, { ...SANDBOXED, tmpAt: `/tmp/pulse-501/${SESSION}.json` })
+test("a board whose folder becomes another user's after it was taken is not read again", async ($, on) => {
+  const { pulse, reads, world } = host($, on, SANDBOXED)
+  await $.session.start(START)
+  await wrote($, world, board())
+  expect(pulse().board.title).toBe('Search rework')
+
+  // Same file, same size: only the folder changed hands.
+  world.tmpDir = { uid: 502 }
+  const before = reads().length
+  await $.turn.complete(TURN)
+  expect(reads().slice(before)).not.toContain(tmpOf())
+})
+
+test('a board under the cache folder shows, when TMPDIR was not fit', async ($, on) => {
+  const at = `${HOME}/.cache/pulse/${SESSION}.json`
+  const { pulse, world } = host($, on, { ...SANDBOXED, tmpAt: at })
   await $.session.start(START)
   await wrote($, world, board())
   expect(pulse().board.needsYou.question).toBe('Fix locale here or later?')
-  expect(pulse().boardPath).toBe(`/tmp/pulse-501/${SESSION}.json`)
-})
-
-test("a board under another user's /tmp/pulse-<uid> is not taken", async ($, on) => {
-  const at = `/tmp/pulse-502/${SESSION}.json`
-  const { pulse, reads, world } = host($, on, { ...SANDBOXED, tmpAt: at })
-  await $.session.start(START)
-  await wrote($, world, board())
-  expect(pulse().board).toBeUndefined()
-  expect(reads()).not.toContain(at)
+  expect(pulse().boardPath).toBe(at)
 })
 
 test('once the board is under tmp, an older board in the git directory is not shown for it', async ($, on) => {

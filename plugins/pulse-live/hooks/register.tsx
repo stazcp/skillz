@@ -68,13 +68,13 @@ const SAFE_ID = /^[A-Za-z0-9_-]+$/
 // however its quotes and spaces are written.
 const PULSE_CALL = /<<-?\s*['"]?PULSE\b/
 // The line pulse 0.6.0's Bash call prints once it has written the board: the
-// file, under that call's own `$TMPDIR`, which the sandbox always lets it
-// write. This mod's `$TMPDIR` is not the sandbox's, so the path is taken from
+// file, under that call's own `$TMPDIR` (which the sandbox always lets it
+// write) or, where that is not the user's alone, under the cache folder. This mod's `$TMPDIR` is not the sandbox's, so the path is taken from
 // what the call printed, never worked out here.
 const BOARD_LINE = /^pulse-board: (\/[^\n]*)$/m
-// The folder a board is printed in: `pulse` under a `$TMPDIR`, or with none
-// `/tmp/pulse-<user id>`.
-const BOARD_DIR = /^(\/.+\/pulse|\/tmp\/pulse-\d+)$/
+// A folder only its owner can write, as `ls -ldn` shows it: a folder, not a
+// link, with no group or other write bit.
+const OWN_DIR = /^d....[^w]..[^w]/
 // The tools whose calls are watched: the pulse skill's Bash, what a subagent
 // writes a file with, and the Skill tool, which loads orc's skill. A hook that
 // may hear a tool turns off, for that tool, a web fetch's or search's move to
@@ -400,16 +400,15 @@ const textOf = async ($: EngineInterface, paths: readonly string[]) => {
 
 /**
  * Whether a path is one pulse writes this chat's board to: absolute,
- * `pulse/<this chat's id>.json` under a `$TMPDIR` or, with none,
- * `/tmp/pulse-<a user id>/<this chat's id>.json`, nothing that climbs out, nothing
- * that is not printable. Whose it is, `isOwnBoard` says.
+ * `pulse/<this chat's id>.json` (under a `$TMPDIR` or the cache folder),
+ * nothing that climbs out, nothing that is not printable. Whose it is,
+ * `isOwnBoard` says.
  */
 const isBoardPath = (path: unknown, sessionId: string): path is string =>
   isText(path) &&
   SAFE_ID.test(sessionId) &&
   path.startsWith('/') &&
-  BOARD_DIR.test(path.slice(0, -`/${sessionId}.json`.length)) &&
-  path.endsWith(`/${sessionId}.json`) &&
+  path.endsWith(`/pulse/${sessionId}.json`) &&
   !path.split('/').includes('..') &&
   !/[\u0000-\u001f\u007f]/.test(path)
 
@@ -426,37 +425,27 @@ const uidOf = async ($: EngineInterface) => {
 
 /**
  * Whether a board file a pulse call printed is this user's own to read, from
- * where no one else could have put it: the file itself (looked at without
- * following it) a plain file and not a link, and as `ls -ldn` shows the two,
- * the file this user's, its folder this user's, a folder and not a link, and
- * open to no one else (`drwx------`, no access list). A `/tmp` folder shared
- * by every user fails, so a board another user planted or swapped is never
- * read. `ls` is asked again only when the file has changed.
+ * where no other user could have put or swapped it. One `ls -ldn` of the
+ * file, its `pulse` folder and that folder's parent, none of them followed
+ * if a link, must show the file a plain file of this user's, and both
+ * folders this user's, real folders, with no group or other write bit. A
+ * board under a shared folder such as `/tmp` fails. Asked before every read.
  */
 const isOwnBoard = async ($: EngineInterface, path: string) => {
-  const stat = await $.fs.stat(path).catch(() => undefined)
-  if (stat === undefined || stat.isLink || stat.kind !== 'file') return false
-  const key = `${path}\n${stat.version}`
-  if (ownBoard === key) return true
   const me = await uidOf($)
+  if (me === undefined) return false
   const dir = path.slice(0, path.lastIndexOf('/'))
-  const named = /^\/tmp\/pulse-(\d+)$/.exec(dir)?.[1]
-  if (me === undefined || (named !== undefined && Number(named) !== me)) return false
-  const listed = await run($, ['ls', '-ldn', '--', dir, path], { cwd: '/', timeoutMs: GIT_MS })
-  const lines = (listed ?? '').split('\n')
-  const fieldsOf = (name: string) => lines.find(line => line.endsWith(` ${name}`))?.split(/\s+/)
-  const [dirMode, , dirUid] = fieldsOf(dir) ?? []
-  const [fileMode, , fileUid] = fieldsOf(path) ?? []
-  const isOwn =
-    dirMode !== undefined &&
-    fileMode !== undefined &&
-    /^drwx------[.@]?$/.test(dirMode) &&
-    fileMode.startsWith('-') &&
-    Number(dirUid) === me &&
-    Number(fileUid) === me
-  if (isOwn) ownBoard = key
+  const base = dir.slice(0, dir.lastIndexOf('/')) || '/'
+  const listed = await run($, ['ls', '-ldn', '--', base, dir, path], { cwd: '/', timeoutMs: GIT_MS })
+  const lines = (listed ?? '').split('\n').filter(line => !line.includes(' -> '))
+  // A link's line ends with where it leads, so no line names it: it fails.
+  const isOwn = (name: string, mode: RegExp) => {
+    const [kind, , owner] = lines.find(line => line.endsWith(` ${name}`))?.split(/\s+/) ?? []
 
-  return isOwn
+    return kind !== undefined && mode.test(kind) && Number(owner) === me
+  }
+
+  return isOwn(path, /^-/) && isOwn(dir, OWN_DIR) && isOwn(base, OWN_DIR)
 }
 
 /** The board file a pulse Bash call says it wrote, from what `next(e)` gave back; undefined for none. */
@@ -575,8 +564,6 @@ let boardAt: { sessionId: string; paths: string[] } | undefined
 let learned: { sessionId: string; path?: string } | undefined
 // Every board file a pulse call printed: read only once `isOwnBoard` says so.
 const printedPaths = new Set<string>()
-// The file and version `isOwnBoard` last passed, so `ls` is not asked each read.
-let ownBoard: string | undefined
 // This user's id, as `id -u` says.
 let uid: Promise<number | undefined> | undefined
 // Subagent tool calls watched now, and how many have started: a main pulse
