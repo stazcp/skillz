@@ -1,5 +1,5 @@
 ---
-description: Outside a git repository, the board is written as JSON to this chat's own file under ~/.claude/pulse/boards/, in one Bash call, and the reply is still the board alone.
+description: Outside a git repository, the board is written as JSON to this chat's own file under pulse/ in $TMPDIR, in one Bash call, and the reply is still the board alone.
 tags: [pulse, file]
 model: sonnet
 max_turns: 8

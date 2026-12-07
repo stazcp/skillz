@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Auto, Board, Pr, PrCache, PulseRecord, Step, Unit, View } from '../types'
+import type { Auto, Board, Pr, PrCache, PulseRecord, Step, Unit, Usage, View } from '../types'
 import { askedOf, fit, labelOf, offered, paneOf, rowOf } from './lines'
 import type { Answered, Line, Span } from './lines'
 
@@ -67,11 +67,22 @@ const SAFE_ID = /^[A-Za-z0-9_-]+$/
 // What marks the pulse skill's own Bash call: the heredoc its board rides in,
 // however its quotes and spaces are written.
 const PULSE_CALL = /<<-?\s*['"]?PULSE\b/
-// The tools whose calls are watched: the pulse skill's Bash, and what a
-// subagent writes a file with. A hook that may hear a tool turns off, for that
-// tool, a web fetch's or search's move to the background and a served call's
-// live output, so every other tool is left unheard.
-const WRITES = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit'] as const
+// The line pulse 0.6.0's Bash call prints once it has written the board: the
+// file, under that call's own `$TMPDIR` (which the sandbox always lets it
+// write) or, where that is not the user's alone, under the cache folder. This mod's `$TMPDIR` is not the sandbox's, so the path is taken from
+// what the call printed, never worked out here.
+const BOARD_LINE = /^pulse-board: (\/[^\n]*)$/m
+// A folder only its owner can write, as `ls -ldn` shows it: a folder, not a
+// link, with no group or other write bit and no access list (`+`); `@`
+// (attributes) and `.` (a security context) give no one else a way in.
+const OWN_DIR = /^d....[^w]..[^w].[.@]?$/
+// The tools whose calls are watched: the pulse skill's Bash, what a subagent
+// writes a file with, and the Skill tool, which loads orc's skill. A hook that
+// may hear a tool turns off, for that tool, a web fetch's or search's move to
+// the background and a served call's live output, so every other tool is left
+// unheard.
+// Spelled out, so the engine reads the matcher as these tools and no others.
+const WATCHED = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'Skill'] as const
 // Prompts that are not the person's: a question stays open through them. A
 // prompt the engine cannot say is a notice (a channel's, an unclassified one,
 // a follow-up to the person's own act) counts as theirs: closing early is safe.
@@ -143,6 +154,34 @@ const foreign = atom(
   null as { sessionId: string; texts: string[] } | null,
   { shape: 'foreign-1' },
 )
+
+/**
+ * The session's context fill and cost as the engine itself counts them (the
+ * status line's figures), whichever it has; none when it has neither.
+ */
+const usageOf = (figures: {
+  context?: { tokens?: number; window?: number; percent?: number }
+  cost?: { usd?: number }
+}): Usage | undefined => {
+  const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
+  const { percent, tokens, window } = figures.context ?? {}
+  const usd = figures.cost?.usd
+  const usage: Usage = {
+    ...(isCount(percent) ? { contextPercent: Math.round(percent) } : {}),
+    ...(isCount(tokens) ? { contextTokens: tokens } : {}),
+    ...(isCount(window) && window > 0 ? { contextWindow: window } : {}),
+    ...(isCount(usd) ? { costUsd: usd } : {}),
+  }
+
+  return Object.keys(usage).length === 0 ? undefined : usage
+}
+
+/** The engine's usage figures now; none from an engine that has no such call. */
+const usageNow = ($: EngineInterface) =>
+  Promise.resolve()
+    .then(() => $.session.usage())
+    .then(usageOf)
+    .catch(() => undefined)
 
 /** A command's stdout, or undefined when it failed, timed out or is not there. */
 const run = async (
@@ -282,20 +321,31 @@ const boardOf = (json: string): Board | undefined => {
 const basename = (path: string) => path.replace(/\/+$/, '').split('/').at(-1) ?? path
 
 /**
- * Where a chat's board is read from. Inside a repository the skill keeps it
- * in a file of the chat's own in the worktree's git directory, beside the one
- * a pulse before 0.5.0 shared per worktree, read when the chat has none;
- * outside one, in a file of the chat's own under the home folder. A git too
- * old to say where its directory is has neither.
+ * Where a chat's board is read from. The file pulse 0.6.0 said it wrote,
+ * under its `$TMPDIR`, once a call of it has said so, and then that file
+ * alone: a board an older pulse left is not this chat's board once that file
+ * is gone. Until then, where a pulse before 0.6.0 kept it: inside a
+ * repository, a file of the chat's own in the worktree's git directory,
+ * beside the one a pulse before 0.5.0 shared per worktree; outside one, a
+ * file of the chat's own under the home folder. A git too old to say where
+ * its directory is has neither of those.
  */
-const pathsOf = (sessionId: string, home: string, gitDir: string | undefined, isRepo: boolean) =>
-  gitDir !== undefined
-    ? SAFE_ID.test(sessionId)
-      ? [`${gitDir}/pulse/${sessionId}.json`, `${gitDir}/pulse.json`]
-      : []
-    : isRepo
-      ? []
-      : [`${home}/.claude/pulse/boards/${sessionId}.json`]
+const pathsOf = (
+  sessionId: string,
+  home: string,
+  gitDir: string | undefined,
+  isRepo: boolean,
+  printed: string | undefined,
+) =>
+  printed !== undefined
+    ? [printed]
+    : gitDir !== undefined
+      ? SAFE_ID.test(sessionId)
+        ? [`${gitDir}/pulse/${sessionId}.json`, `${gitDir}/pulse.json`]
+        : []
+      : isRepo
+        ? []
+        : [`${home}/.claude/pulse/boards/${sessionId}.json`]
 
 /** The two lines of `git rev-parse`: this worktree's git directory and the shared one, absolute only. */
 const gitDirsOf = async ($: EngineInterface, cwd: string) => {
@@ -313,28 +363,121 @@ const gitDirsOf = async ($: EngineInterface, cwd: string) => {
   return { gitDir, common, isRepo: dirs !== undefined }
 }
 
-/** Where this chat's board is read from, as the last record found it or afresh. */
+/** Where this chat's board is read from, as the last record found it or afresh; none with no home. */
 const boardAtOf = async ($: EngineInterface, sessionId: string) => {
   if (boardAt?.sessionId !== sessionId) {
     const [home, cwd] = await Promise.all([$.env.get('HOME'), $.session.cwd()])
     if (home === undefined || home === '') return undefined
     const { gitDir, isRepo } = await gitDirsOf($, cwd)
+    const printed = await learnedOf($, sessionId, home)
     // Kept even when there is no file to look at, so git is not asked again.
-    boardAt = { sessionId, paths: pathsOf(sessionId, home, gitDir, isRepo) }
+    boardAt = { sessionId, paths: pathsOf(sessionId, home, gitDir, isRepo, printed) }
   }
 
-  return boardAt.paths.length === 0 ? undefined : boardAt
+  return boardAt
 }
 
-/** The text of the first of a chat's board files there is; undefined when none is. */
+/** Has the chat's main conversation said it writes its board at `path`: read there first from now on. */
+const learn = (sessionId: string, path: string) => {
+  learned = { sessionId, path }
+  if (boardAt?.sessionId === sessionId) {
+    boardAt = { sessionId, paths: [path] }
+  }
+}
+
+/**
+ * The text of the first of a chat's board files there is; undefined when none
+ * is. A file a pulse call printed is read only while `isOwnBoard` holds.
+ */
 const textOf = async ($: EngineInterface, paths: readonly string[]) => {
   for (const path of paths) {
+    if (printedPaths.has(path) && !(await isOwnBoard($, path))) continue
     const text = await $.fs.read(path).catch(() => undefined)
     if (text !== undefined) return text
   }
 
   return undefined
 }
+
+/**
+ * Whether a path is one pulse writes this chat's board to: absolute,
+ * `pulse/<this chat's id>.json` (under a `$TMPDIR` or the cache folder),
+ * nothing that climbs out, nothing that is not printable. Whose it is,
+ * `isOwnBoard` says.
+ */
+const isBoardPath = (path: unknown, sessionId: string): path is string =>
+  isText(path) &&
+  SAFE_ID.test(sessionId) &&
+  path.startsWith('/') &&
+  path.endsWith(`/pulse/${sessionId}.json`) &&
+  !path.split('/').includes('..') &&
+  !/[\u0000-\u001f\u007f]/.test(path)
+
+/** This user's id, from `id -u`; asked once per process. Undefined when it cannot be told. */
+const uidOf = async ($: EngineInterface) => {
+  uid ??= run($, ['id', '-u'], { cwd: '/', timeoutMs: GIT_MS }).then(out =>
+    out !== undefined && /^\d+\n?$/.test(out) ? Number(out) : undefined,
+  )
+  const known = await uid
+  if (known === undefined) uid = undefined
+
+  return known
+}
+
+/**
+ * Whether a board file a pulse call printed is this user's own to read, from
+ * where no other user could have put or swapped it. One `ls -ldn` of the
+ * file, its `pulse` folder and that folder's parent, none of them followed
+ * if a link, must show the file a plain file of this user's, and both
+ * folders this user's, real folders, with no group or other write bit. A
+ * board under a shared folder such as `/tmp` fails. Asked before every read.
+ */
+const isOwnBoard = async ($: EngineInterface, path: string) => {
+  const me = await uidOf($)
+  if (me === undefined) return false
+  const dir = path.slice(0, path.lastIndexOf('/'))
+  const base = dir.slice(0, dir.lastIndexOf('/')) || '/'
+  const listed = await run($, ['ls', '-ldn', '--', base, dir, path], { cwd: '/', timeoutMs: GIT_MS })
+  const lines = (listed ?? '').split('\n').filter(line => !line.includes(' -> '))
+  // A link's line ends with where it leads, so no line names it: it fails.
+  const isOwn = (name: string, mode: RegExp) => {
+    const [kind, , owner] = lines.find(line => line.endsWith(` ${name}`))?.split(/\s+/) ?? []
+
+    return kind !== undefined && mode.test(kind) && Number(owner) === me
+  }
+
+  return isOwn(path, /^-/) && isOwn(dir, OWN_DIR) && isOwn(base, OWN_DIR)
+}
+
+/** The board file a pulse Bash call says it wrote, from what `next(e)` gave back; undefined for none. */
+const printedOf = (done: unknown, sessionId: string) => {
+  const { stdout } = ((done as { result?: unknown } | undefined)?.result ?? {}) as { stdout?: unknown }
+  const path = isText(stdout) ? BOARD_LINE.exec(stdout)?.[1] : undefined
+  if (!isBoardPath(path, sessionId)) return undefined
+  printedPaths.add(path)
+
+  return path
+}
+
+/**
+ * The board file the chat's main conversation last said it wrote: learned
+ * from its pulse call, or from the record an earlier run of this mod left.
+ */
+const learnedOf = async ($: EngineInterface, sessionId: string, home: string) => {
+  if (learned?.sessionId !== sessionId) {
+    const path = await $.fs
+      .read(recordOf(home, sessionId))
+      .then(text => (JSON.parse(text) as Partial<PulseRecord>).boardPath)
+      .catch(() => undefined)
+    const isPath = isBoardPath(path, sessionId)
+    if (isPath) printedPaths.add(path)
+    learned = { sessionId, ...(isPath ? { path } : {}) }
+  }
+
+  return learned.path
+}
+
+const recordOf = (home: string, sessionId: string) => `${home}/.claude/pulse/sessions/${sessionId}.json`
 
 /** The board less its question. */
 const unasked = ({ needsYou: _, ...rest }: Board): Board => rest
@@ -417,6 +560,13 @@ let writing: Promise<unknown> = Promise.resolve()
 let ended: string | undefined
 // Where the last record looked for its chat's board, for the open pane to look again.
 let boardAt: { sessionId: string; paths: string[] } | undefined
+// The board file the chat's main conversation last said it wrote, under its
+// own `$TMPDIR`; looked for once per chat, so `path` absent is none yet.
+let learned: { sessionId: string; path?: string } | undefined
+// Every board file a pulse call printed: read only once `isOwnBoard` says so.
+const printedPaths = new Set<string>()
+// This user's id, as `id -u` says.
+let uid: Promise<number | undefined> | undefined
 // Subagent tool calls watched now, and how many have started: a main pulse
 // call that any of them overlapped vouches for nothing.
 let subCalls = 0
@@ -455,7 +605,7 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
   // its way (one waiting on `gh`, say) is not to undo that.
   if (sessionId === ended) return undefined
 
-  const file = `${home}/.claude/pulse/sessions/${sessionId}.json`
+  const file = recordOf(home, sessionId)
   const now = new Date(at).toISOString()
   if (turn === 'working') running = { sessionId, since: now }
   else if (turn !== undefined) {
@@ -497,7 +647,8 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
     git?.branch === undefined
       ? undefined
       : ((await read($, prCache))[keyOf(cwd, git.branch)]?.pr ?? undefined)
-  const boardPaths = pathsOf(sessionId, home, gitDir, isRepo)
+  const printed = await learnedOf($, sessionId, home)
+  const boardPaths = pathsOf(sessionId, home, gitDir, isRepo, printed)
   // The board is this chat's only when this chat wrote it: another chat's
   // board, and the question on it, is not carried into this record.
   const board = await boardFor($, sessionId, await textOf($, boardPaths))
@@ -513,10 +664,11 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
   if (up === undefined) await update($, view, () => 'closed' as const).catch(() => undefined)
   const shown_ = await read($, view)
   const pane: View = up !== undefined && up.isShown && up.isPlaced ? shown_ : 'closed'
-  const [workspace, surface, socket] = await Promise.all([
+  const [workspace, surface, socket, usage] = await Promise.all([
     $.env.get('CMUX_WORKSPACE_ID'),
     $.env.get('CMUX_SURFACE_ID'),
     $.env.get('CMUX_SOCKET_PATH'),
+    usageNow($),
   ])
   // A bare repository has no folder above its git directory: it is the name.
   const root = common === undefined ? cwd : common.replace(/\/\.git\/?$/, '')
@@ -548,6 +700,8 @@ const write = async ($: EngineInterface, turn?: Auto['turn'], only?: string) => 
     pane,
     ...(name === undefined ? {} : { name }),
     ...(board === undefined ? {} : { board }),
+    ...(printed === undefined ? {} : { boardPath: printed }),
+    ...(usage === undefined ? {} : { usage }),
   }
 
   // The chat may have ended while git was read: its record is then no longer
@@ -581,7 +735,7 @@ const end = ($: EngineInterface, sessionId: string, isEnd = true) => {
   const next = writing.then(async () => {
     const [home, at] = await Promise.all([$.env.get('HOME'), $.clock.now()])
     if (home === undefined || home === '') return
-    const file = `${home}/.claude/pulse/sessions/${sessionId}.json`
+    const file = recordOf(home, sessionId)
     const pulse = JSON.parse(await $.fs.read(file)) as PulseRecord
     const now = new Date(at).toISOString()
     // This mod alone turned off: the chat goes on, with no pane drawn for it.
@@ -690,6 +844,14 @@ const autoOpen = async ($: EngineInterface) => {
   // A pane already up as the person left it (minimized, say) stays as it is.
   if ((await read($, view)) === 'closed') await show($, 'full')
 }
+
+/** Orc's skill was loaded in this chat: it is an orc session, and its pane opens. */
+const orcLoaded = ($: EngineInterface) =>
+  $.session
+    .id()
+    .then(sessionId => update($, orcSkill, () => sessionId))
+    .then(() => autoOpen($))
+    .catch(() => undefined)
 
 /**
  * True while a turn of the main conversation runs, by its own start and end.
@@ -996,28 +1158,48 @@ export const register: Register = on => {
   // board's question: a typed answer is an answer too. Not a notice the
   // session got (an agent done, a timer), and not `/pulse-live` itself.
   on('prompt.submit', async ($, e, next) => {
-    if (isTheirs(e.origin, (e as { isMeta?: unknown }).isMeta) && e.command?.name !== COMMAND) {
+    const isPerson = isTheirs(e.origin, (e as { isMeta?: unknown }).isMeta)
+    if (isPerson && e.command?.name !== COMMAND) {
       await prompt($).catch(() => undefined)
       // The record on disk too, for a prompt that starts no turn of its own.
       void queued($).catch(() => undefined)
     }
+    const done = await next(e)
+    // The person's own `/orc:orc`, heard whether or not `skill.prompt` is.
+    const isOrc = e.command !== undefined && isOrcSkill(e.command.name)
+    if (isPerson && isOrc && (done as { drop?: unknown }).drop === undefined) {
+      await orcLoaded($)
+    }
 
-    return next(e)
+    return done
   })
 
   // Who wrote the board. The main conversation's own pulse call vouches for
   // the board it leaves, unless a subagent's call that could write a file
   // overlapped it; any subagent call that leaves the board changed, with no
   // main pulse call alongside, marks that board as not this chat's. Subagents
-  // share the chat's id, so the file
-  // alone cannot say. Passes every call on unchanged, and runs it once.
-  on('tool.call', { tool: WRITES }, async ($, e, next) => {
+  // share the chat's id, so the file alone cannot say. A pulse call that says
+  // where it wrote the board is taken at its word for where, so the file is
+  // found wherever its `$TMPDIR` is. And the main conversation's Skill call
+  // that loads orc's skill makes the chat an orc session, as `skill.prompt`
+  // does where it is heard. Passes every call on unchanged, and runs it once.
+  on('tool.call', { tool: WATCHED }, async ($, e, next) => {
     // Taken before anything is awaited: a chat that ends from here on ends
     // while the call runs.
     const ends = endSeq
     const isMain = e.agentId === undefined
+    if (e.tool === 'Skill') {
+      const done = await next(e)
+      const { skill } = e as { skill?: unknown }
+      if (isMain && isText(skill) && isOrcSkill(skill) && (done as { deny?: unknown }).deny === undefined) {
+        await orcLoaded($)
+      }
+
+      return done
+    }
     const command = (e as { command?: unknown }).command
-    const isPulse = isMain && e.tool === 'Bash' && typeof command === 'string' && PULSE_CALL.test(command)
+    const isBash = e.tool === 'Bash' && typeof command === 'string' && PULSE_CALL.test(command)
+    const isPulse = isMain && isBash
     const isSub = !isMain
     if (!isPulse && !isSub) return next(e)
     const [sessionId, since] = await Promise.all([
@@ -1027,6 +1209,16 @@ export const register: Register = on => {
     const at = sessionId === undefined ? undefined : await boardAtOf($, sessionId).catch(() => undefined)
     if (sessionId === undefined || since === undefined || at === undefined) return next(e)
     const look = () => textOf($, at.paths).catch(() => undefined)
+    // The board a call left: the file it said it wrote, else the first known.
+    // One it said it wrote is changed by it, whatever was there before.
+    const left = async (done: unknown, before: string | undefined) => {
+      const said = isBash ? printedOf(done, sessionId) : undefined
+      // A file that is not this user's own to read is as good as none said.
+      const printed = said !== undefined && (await isOwnBoard($, said).catch(() => false)) ? said : undefined
+      const after = printed === undefined ? await look() : await textOf($, [printed]).catch(() => undefined)
+
+      return { printed, after, isChanged: after !== undefined && (printed !== undefined || after !== before) }
+    }
     // Counted before the board is read, so a call that starts and ends while
     // it is read is seen.
     if (isSub) {
@@ -1041,11 +1233,11 @@ export const register: Register = on => {
       } finally {
         subCalls -= 1
       }
-      const after = await look()
+      const { after, isChanged } = await left(done, before)
       // A main pulse call alongside may be what changed it: that call vouches
       // for nothing, so the board shows and asks nothing.
       const isSubOnly = isAlone && pulseCalls === 0 && pulses === pulseSeq
-      if (isSubOnly && after !== undefined && after !== before) {
+      if (isSubOnly && isChanged && after !== undefined) {
         await update($, foreign, was => ({
           sessionId,
           texts: [...(was?.texts ?? []), after].slice(-FOREIGN),
@@ -1065,9 +1257,12 @@ export const register: Register = on => {
     } finally {
       pulseCalls -= 1
     }
-    const after = await look()
+    const { printed, after, isChanged } = await left(done, before)
     const isLive = ends === endSeq
-    if (isClear && isLive && subCalls === 0 && seq === subSeq && after !== undefined && after !== before) {
+    // Where the chat's board is from now on: the record carries it, for a
+    // reload of this mod and for any other reader.
+    if (printed !== undefined && isLive) learn(sessionId, printed)
+    if (isClear && isLive && subCalls === 0 && seq === subSeq && isChanged && after !== undefined) {
       // Stamped with when the call began: a prompt sent while it ran is later.
       await update($, vouched, () => ({ sessionId, text: after, at: since })).catch(() => undefined)
       void queued($, undefined, sessionId).catch(() => undefined)
@@ -1085,6 +1280,26 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // The engine measured the session and its context or cost moved: the record
+  // takes the new figures, between the turn ends that write it anyway.
+  // An engine from before this event refuses the hook: the turn ends still
+  // carry the figures there.
+  try {
+    on('session.measure', async ($, e, next) => {
+      const done = await next(e)
+      if (!(e.changed ?? []).some(unit => unit === 'context' || unit === 'cost')) return done
+      const [held, sessionId] = await Promise.all([read($, kept), $.session.id()])
+      const usage = usageOf(e)
+      if (held?.sessionId === sessionId && JSON.stringify(held.usage) !== JSON.stringify(usage)) {
+        void queued($, undefined, sessionId).catch(() => undefined)
+      }
+
+      return done
+    }).catch(($, e, next) => next(e))
+  } catch {
+    // No such event here.
+  }
+
   // A turn of the main conversation begins: no answer is sent until it ends.
   // The record says so too, so a reader tells a running turn from an idle one.
   on('turn.start', async ($, e, next) => {
@@ -1099,16 +1314,13 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   // Orc's skill loaded in this chat makes it an orc session: the pane opens.
+  // Managed settings can put a hook of their own ahead of this one that
+  // answers without passing it on, so the Skill tool's call and the person's
+  // own `/orc:orc` are heard too.
   on('skill.prompt', async ($, e, next) => {
     const done = await next(e)
     // After the skill's own answer: a failure here is this mod's alone.
-    if (isOrcSkill(e.skill, e.pluginName)) {
-      await $.session
-        .id()
-        .then(sessionId => update($, orcSkill, () => sessionId))
-        .then(() => autoOpen($))
-        .catch(() => undefined)
-    }
+    if (isOrcSkill(e.skill, e.pluginName)) await orcLoaded($)
 
     return done
   }).catch(($, e, next) => next(e))

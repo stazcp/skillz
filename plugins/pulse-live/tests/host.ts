@@ -12,6 +12,10 @@ export const SESSION = 's-0001'
 export const FILE = `${HOME}/.claude/pulse/sessions/${SESSION}.json`
 /** Where pulse keeps this chat's board outside a git repository. */
 export const LOOSE = `${HOME}/.claude/pulse/boards/${SESSION}.json`
+/** The sandbox's `$TMPDIR`, where pulse 0.6.0 keeps a chat's board; not this mod's own. */
+export const TMP_DIR = '/private/var/folders/xy/abc123/T'
+/** Where pulse 0.6.0 keeps a chat's board, and says it did. */
+export const tmpOf = (sessionId = SESSION) => `${TMP_DIR}/pulse/${sessionId}.json`
 export const TRANSCRIPT = `${HOME}/.claude/projects/-work-lumen-wt/${SESSION}.jsonl`
 export const NOON = Date.parse('2026-01-01T12:00:00Z')
 export const START = { cwd: CWD, surface: 'terminal', isInteractive: true } as const
@@ -54,6 +58,9 @@ export const PR = {
 }
 export const STATUS = '# branch.oid abc\n# branch.head feat/search\n# branch.ab +2 -0\n1 .M N... a.ts\n? b.ts\n'
 
+/** One path as `ls -ldn` shows it; a link shows its own line, ending where it leads. */
+export type Listed = { mode?: string; uid?: number; isLink?: boolean }
+
 export type World = {
   env?: Record<string, string>
   /** What this chat's own `<git dir>/pulse/<id>.json` holds; absent for no file. */
@@ -77,6 +84,26 @@ export type World = {
   shareOld?: boolean
   /** What `~/.claude/pulse/boards/<this chat's id>.json` holds; absent for no file. */
   loose?: string
+  /**
+   * True for pulse 0.6.0, whose call writes `$TMPDIR/pulse/<this chat's
+   * id>.json` and prints where; `tmp` is what that file holds.
+   */
+  isTmp?: boolean
+  tmp?: string
+  /** Where pulse 0.6.0's call says it wrote, when not `tmpOf`: under the cache folder, say. */
+  tmpAt?: string
+  /** The folder the board's `pulse` folder is in, as `ls -ldn` shows it; the person's alone by default. */
+  tmpBase?: Listed
+  /** The board's `pulse` folder as `ls -ldn` shows it; the person's alone by default. */
+  tmpDir?: Listed
+  /** The board file as `ls -ldn` shows it; a plain file of the person's own by default. */
+  tmpFile?: Listed
+  /** What `id -u` answers: the person's user id. */
+  uid?: number
+  /** What a pulse 0.6.0 call prints in place of its own `pulse-board:` line. */
+  printed?: string
+  /** What the engine's `$.session.usage()` answers; absent for an engine with no such call. */
+  usage?: { context?: { tokens?: number; window: number; percent?: number }; cost?: { usd: number } }
   /** What `git status` prints; absent for a folder outside git. */
   status?: string
   /** What `gh pr view` prints; absent for a branch with no PR. */
@@ -128,6 +155,7 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('session.state', (_, e) => ({ status: e.status }) as never)
+  on('session.measure', (_, e) => ({ changed: e.changed }))
   // Every prompt a plugin submitted, as the session would take it.
   const prompts: { text: string; origin: unknown }[] = []
   let promptedAt = -1
@@ -182,6 +210,7 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
       ...(world.agent === undefined ? {} : { agentType: world.agent }),
     } as never,
   }))
+  on('session.usage', () => (world.usage === undefined ? { deny: 'no such call' } : { value: world.usage }) as never)
   on('agent.list', () => ({
     value: (world.agents ?? ['running', 'waiting', 'idle', 'completed']).map(status => ({
       status,
@@ -190,7 +219,8 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
   // The main conversation's own pulse call, writing `text` as this chat's board.
   const says = async (text: string | undefined) => {
     // Outside git, the file under the home folder.
-    if (world.status === undefined) world.loose = undefined
+    if (world.isTmp === true) world.tmp = undefined
+    else if (world.status === undefined) world.loose = undefined
     else if (world.shareOld === true) world.shared = undefined
     else world.board = undefined
     world.next = text
@@ -200,19 +230,42 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
   }
   let said: string | undefined
   const byMain = async () => {
-    const board = world.status === undefined ? world.loose : world.board
+    const board = world.isTmp === true ? world.tmp : world.status === undefined ? world.loose : world.board
     if (world.byMain !== true || board === undefined || board === said) return
     said = board
     await says(said)
   }
   const read: string[] = []
+  // Where this chat's board is under tmp, and its folder.
+  const tmpAtOf = () => world.tmpAt ?? tmpOf(world.sessionId ?? SESSION)
+  const UID = 501
+  /** `ls -ldn` of one path: the board file, its folder or that folder's parent; else none. */
+  const lsOf = (path: string) => {
+    if (world.isTmp !== true) return undefined
+    const file = tmpAtOf()
+    const dir = file.slice(0, file.lastIndexOf('/'))
+    const base = dir.slice(0, dir.lastIndexOf('/'))
+    const [kind, given] =
+      path === file ? (['-rw-------', world.tmpFile] as const)
+      : path === dir ? (['drwx------', world.tmpDir] as const)
+      : path === base ? (['drwx------', world.tmpBase] as const)
+      : []
+    if (kind === undefined || (path === file && world.tmp === undefined)) return undefined
+    const { mode = kind, uid = world.uid ?? UID, isLink = false } = given ?? {}
+
+    return isLink
+      ? `lrwxr-xr-x  1 ${uid}  20  20 Jan  1 12:00 ${path} -> ${HOME}/elsewhere`
+      : `${mode}  1 ${uid}  20  96 Jan  1 12:00 ${path}`
+  }
   on('fs.read', (_, e) => {
     read.push(e.path)
     const sessionId = world.sessionId ?? SESSION
     const loose = LOOSE.replace(SESSION, sessionId)
     const own = `${GIT_DIR}/pulse/${sessionId}.json`
     const text =
-      e.path === own
+      e.path === tmpAtOf()
+        ? world.tmp
+        : e.path === own
         ? world.board
         : e.path === `${GIT_DIR}/pulse.json`
           ? world.shared
@@ -227,10 +280,18 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
     const command = (e as { command?: unknown }).command
     if (world.callMs !== undefined && world.callMs > 0) await clock.sleep(world.callMs)
     if (typeof command === 'string' && /<<-?\s*['"]?PULSE\b/.test(command) && world.next !== undefined) {
-      if (world.status === undefined) world.loose = world.next
+      const isTmp = world.isTmp === true
+      if (isTmp) world.tmp = world.next
+      else if (world.status === undefined) world.loose = world.next
       else if (world.shareOld === true) world.shared = world.next
       else world.board = world.next
       world.next = undefined
+      // Pulse 0.6.0 says where it wrote the board.
+      if (isTmp) {
+        const stdout = world.printed ?? `pulse-board: ${tmpAtOf()}\n`
+
+        return { result: { stdout, stderr: '' } } as never
+      }
     }
 
     return { result: {} } as never
@@ -253,6 +314,14 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
       },
     })
     const [program, ...args] = e.argv
+    if (program === 'id' && args.join(' ') === '-u') return said(`${world.uid ?? UID}\n`)
+    if (program === 'ls' && args[0] === '-ldn' && args[1] === '--') {
+      const lines = args.slice(2).map(lsOf)
+      // Like ls: every path it could list, and a failure when one is missing.
+      const listed = lines.filter(line => line !== undefined)
+
+      return lines.length > 0 && listed.length === lines.length ? said(`${listed.join('\n')}\n`) : said(undefined)
+    }
     if (e.init?.cwd !== CWD) return said(undefined)
     if (program === 'grep') {
       const lines = (world.names ?? []).map(customTitle =>

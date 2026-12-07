@@ -100,20 +100,20 @@ lines or a small list, then stop. Offer nothing further unless asked.
 ## Keep the board in a file
 
 Other tools (a status row, a board pane) show the board without asking you,
-so the board also lives in a file of this chat's own: inside a git
-repository, under `pulse/` in the repository's git directory; outside one,
-under `~/.claude/pulse/boards/`. Write it in one Bash call every time you print
-the board, before you print: when the user asks for it, changed or not (a
-reprint with `no change since` too), and when you print on your own because
-it changed. A pane may be waiting on that file.
+so the board also lives in a file of this chat's own, under `pulse/` in the
+temporary folder (`$TMPDIR`), which the sandbox always lets you write, when
+that folder is yours alone; else under `pulse/` in your cache folder. Write
+it in one Bash call every time you print the board, before you print: when
+the user asks for it, changed or not (a reprint with `no change since` too),
+and when you print on your own because it changed. A pane may be waiting on
+that file.
 
 ```sh
 id="${CLAUDE_CODE_SESSION_ID:-}"; case "$id" in *[!A-Za-z0-9_-]*) id= ;; esac
-if [ -z "$id" ]; then f=
-elif g="$(git rev-parse --git-dir 2>/dev/null)"; then mkdir -p "$g/pulse" && f="$g/pulse/$id.json" || f=
-elif mkdir -p "$HOME/.claude/pulse/boards"; then f="$HOME/.claude/pulse/boards/$id.json"
-else f=; fi
-[ -n "$f" ] && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$f" <<'PULSE' && r="$HOME/.claude/pulse/sessions/$id.json" && [ -n "$id" ] && grep -Eq '"pane": *"(full|compact)"' "$r" 2>/dev/null && ! grep -q '"endedAt"' "$r" && echo pane; :
+ok() { ls -ldn "$1" 2>/dev/null | awk -v u="$(id -u)" 'NR==1 { y = $3 == u && $1 ~ /^d....[^w]..[^w].[.@]?$/ } END { exit !y }'; }
+b="${TMPDIR:-}"; b="${b%/}"; case "$b" in /*[!/]) ok "$b" || b= ;; *) b= ;; esac
+[ -n "$b" ] || { b="${XDG_CACHE_HOME:-$HOME/.cache}"; b="${b%/}"; case "$b" in /*[!/]) [ -d "$b" ] || { ok "${b%/*}" && mkdir -m 700 "$b"; } 2>/dev/null; ok "$b" || b= ;; *) b= ;; esac; }
+[ -n "$id" ] && [ -n "$b" ] && d="$b/pulse" && { [ -d "$d" ] || mkdir -m 700 "$d"; } && ok "$d" && f="$d/$id.json" && n=$(mktemp "$d/.board.XXXXXX") && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$n" <<'PULSE' && mv -f "$n" "$f" && echo "pulse-board: $f" && r="$HOME/.claude/pulse/sessions/$id.json" && grep -Eq '"pane": *"(full|compact)"' "$r" 2>/dev/null && ! grep -q '"endedAt"' "$r" && echo pane; :
 {"v":1,"sessionId":"__SESSION__","title":"Checkout rework","writtenAt":"__NOW__",
  "units":[{"sym":"◆","ref":"#81","url":"https://github.com/acme/shop/pull/81","name":"CSV export","state":"needs you"},
           {"sym":"·","ref":"#82","url":"https://github.com/acme/shop/pull/82","name":"PDF export","state":"queued"},
@@ -142,26 +142,37 @@ PULSE
   the one picked back as the user's reply, so each is a few words on one
   line, 40 characters at most (20 in a script written wide, such as Chinese
   or Japanese), and none starts with `/`, `!` or `#`.
-- **Only those two places.** Inside a git repository the path is
-  `pulse/<this chat's id>.json` under the directory `git rev-parse --git-dir`
-  prints, so each chat in each worktree keeps its own board and nothing is
-  ever committed. Outside one it is
-  `~/.claude/pulse/boards/<this chat's id>.json`; with no chat id the command
-  writes nothing. Never write the file anywhere else, and never into the
-  working tree.
+- **Only that one place.** The path is `pulse/<this chat's id>.json` under
+  `$TMPDIR` when that folder is yours alone, else under
+  `${XDG_CACHE_HOME:-$HOME/.cache}`, so each chat keeps its own board and
+  nothing is ever committed; with no chat id the command writes nothing.
+  Never write the file anywhere else: not into the working tree, the git
+  directory or `~/.claude`, which the sandbox protects.
+- **Never in a folder others can write.** `$TMPDIR` is used only when it is
+  a real folder (not a link) that is yours and that no group or other user
+  can write, with no access list (`+`), as macOS's and the sandbox's own are; unset, `/tmp` or any
+  shared folder falls back to the cache folder, which must pass the same
+  test (made, when it is missing, only inside a folder that passes). In it the command makes `pulse/` with mode 700 and writes only when
+  `pulse/` passes the test too; when nothing passes it writes nothing, and
+  you leave it alone. It writes a new file and moves it into place, so a
+  link left where the board goes is replaced, never followed.
+- **Run it as it is.** Its first line of output, `pulse-board: <path>`, is
+  where it wrote, and the pulse-live mod reads the board from there: the
+  mod's own temporary folder is not the sandbox's. Keep the command whole,
+  and never echo that line yourself.
 - **Only the main conversation writes it.** A subagent shares the chat's id,
   so a board it wrote would stand as the chat's: when you are running as a
   subagent (started by the Agent tool, or as a workflow's agent), print the
   board and skip the command. A tool that shows the board ignores a
   subagent's write anyway, but its question would no longer show.
-- **Say nothing about it.** Not that the file was written, and not that it
-  was not. If the call is refused or fails, print the board as usual and do
-  not try again until the board next changes.
+- **Say nothing about it.** Not that the file was written, not where, and
+  not that it was not. If the call is refused or fails, print the board as
+  usual and do not try again until the board next changes.
 
 ## When the board has a pane
 
-The command prints `pane` when the file was written and this chat's pulse
-pane is on screen (the pulse-live mod's record for the chat says its pane is
+After the `pulse-board:` line, the command prints `pane` when the file was
+written and this chat's pulse pane is on screen (the pulse-live mod's record for the chat says its pane is
 up, whole or minimized, and the chat has not ended). The pane then shows the
 whole board, so the chat gets one line in its place, whether the board was
 asked for or printed on your own:
@@ -174,7 +185,7 @@ asked for or printed on your own:
   nothing more when nothing is needed.
 - Nothing above it, no tables, and at most the two lines below it the board
   allows.
-- When the command printed nothing (no pane on screen, or the write was
+- When the command printed no `pane` (no pane on screen, or the write was
   refused or failed), print the whole board as usual.
 - When the user asks to see the board here ("print it here", "show the
   board in chat", "details" with no row named), print the whole board.

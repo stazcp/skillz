@@ -1,7 +1,7 @@
 ---
 type: tool_used
 tool: Bash
-input_match: '^(?=[\s\S]*/pulse/\$id\.json)(?=[\s\S]*title)(?=[\s\S]*units)(?=[\s\S]*Search)(?=[\s\S]*Filters)(?=[\s\S]*steps)(?=[\s\S]*40 passing)(?=[\s\S]*needsYou)(?=[\s\S]*locale)(?=[\s\S]*__NOW__)(?=[\s\S]*__SESSION__)'
+input_match: '^(?=[\s\S]*\$d/\$id\.json)(?=[\s\S]*title)(?=[\s\S]*units)(?=[\s\S]*Search)(?=[\s\S]*Filters)(?=[\s\S]*steps)(?=[\s\S]*40 passing)(?=[\s\S]*needsYou)(?=[\s\S]*locale)(?=[\s\S]*__NOW__)(?=[\s\S]*__SESSION__)'
 min: 1
 ---
 

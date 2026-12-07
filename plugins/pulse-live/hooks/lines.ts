@@ -1,6 +1,6 @@
 import type { Color } from 'claude-code'
 
-import type { Auto, Pr, PulseRecord, Step, Unit } from '../types'
+import type { Auto, Pr, PulseRecord, Step, Unit, Usage } from '../types'
 
 /** A run of text in one style; with `href`, a link where the site draws them. */
 export type Span = { text: string; color?: Color; isDim?: true; isBold?: true; href?: string }
@@ -42,6 +42,9 @@ const STEP = 16
 const STATE = 16
 const GAP = '  '
 const NO_BOARD = 'No board: pulse writes one when asked for /pulse.'
+// A context window this full is drawn in the warning colour, and this full in the error one.
+const FILLING = 80
+const FULL = 95
 // The board's symbols in the order the row counts them, each in a theme
 // colour so the drawing follows the person's theme.
 const SYMBOLS: readonly (readonly [string, Color | undefined])[] = [
@@ -209,6 +212,23 @@ const factsOf = (auto: Auto, isWorking: boolean | undefined, isFull: boolean): S
   ]
 }
 
+/**
+ * The session's context fill and cost, as `ctx 42%` and `~$1.87`: the cost is
+ * the engine's estimate, and says so. Whatever the record does not have is
+ * left out.
+ */
+const usageSpans = (usage: Usage | undefined): Span[][] => {
+  const { contextPercent: percent, costUsd: usd } = usage ?? {}
+  const color: Color | undefined =
+    percent === undefined ? undefined : percent >= FULL ? 'error' : percent >= FILLING ? 'warning' : undefined
+  const dollars = usd === undefined ? '' : usd < 100 ? usd.toFixed(2) : String(Math.round(usd))
+
+  return [
+    ...(percent === undefined ? [] : [[{ text: `ctx ${percent}%`, ...(color === undefined ? {} : { color }) }]]),
+    ...(usd === undefined ? [] : [[{ text: `~$${dollars}`, isDim: true as const }]]),
+  ]
+}
+
 const joined = (groups: readonly Span[][], between: Span) =>
   groups.flatMap((group, i) => (i === 0 ? group : [between, ...group]))
 
@@ -290,7 +310,10 @@ const activeAt = (rows: readonly { sym: string }[]) => {
 export const rowOf = (held: PulseRecord, isWorking: boolean | undefined, width = 0): Span[] => {
   const { board } = held
   const gap: Span = { text: GAP }
-  if (board === undefined) return joined([[headOf(held)], ...factsOf(held.auto, isWorking, false)], gap)
+  const usage = usageSpans(held.usage)
+  if (board === undefined) {
+    return joined([[headOf(held)], ...factsOf(held.auto, isWorking, false), ...usage], gap)
+  }
 
   const title = cut(titleOf(held), NAMED)
   const counts = joined(countsOf(board.steps.length > 0 ? board.steps : board.units), { text: ' ' })
@@ -305,6 +328,8 @@ export const rowOf = (held: PulseRecord, isWorking: boolean | undefined, width =
       ...(question === ''
         ? []
         : [[{ text: 'needs you: ', color: 'warning', isBold: true as const }, { text: question }]]),
+      // Last, so a row cut at its edge loses these before the question.
+      ...usage,
     ],
     gap,
   )
@@ -454,6 +479,7 @@ export const paneOf = (
     [
       ...factsOf(auto, undefined, true),
       ...(age === undefined ? [] : [[{ text: `board ${age}`, isDim: true as const }]]),
+      ...usageSpans(held.usage),
     ],
     { text: ' · ', isDim: true },
   )
@@ -483,6 +509,7 @@ export const paneOf = (
             head,
             ...(counts.length === 0 ? [] : [counts]),
             ...(age === undefined ? [] : [[{ text: age, isDim: true as const }]]),
+            ...usageSpans(held.usage),
           ],
           { text: GAP },
         ),

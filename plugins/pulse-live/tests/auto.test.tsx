@@ -136,3 +136,59 @@ test('a pane nothing draws at the start is shown once a surface draws it', async
   expect(pulse().pane).toBe('full')
   expect(await rowOn($)).toBe('')
 })
+
+// Managed settings can put a hook ahead of this mod's `skill.prompt` that
+// answers without passing it on: orc's skill loaded by the Skill tool, or
+// typed as `/orc:orc`, opens the pane all the same.
+test("orc's skill loaded by the Skill tool opens the pane, with skill.prompt never heard", async ($, on) => {
+  const { clock, panes, pulse } = host($, on, REPO)
+  await $.session.start(START)
+  await clock.settle()
+
+  // Another skill, and orc's loaded by a subagent, are not the chat's.
+  await $.tool.call({ tool: 'Skill', skill: 'review' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'orc' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'orc:orc', agentId: 'a1' } as never)
+  await clock.settle()
+  expect([...panes]).toEqual([])
+
+  // The call's own answer passes through untouched.
+  const loaded = await $.tool.call({ tool: 'Skill', skill: 'orc:orc' } as never)
+  expect(loaded).toEqual({ result: {} })
+  await clock.settle()
+  expect([...panes]).toEqual(['pulse-live'])
+  expect(pulse().pane).toBe('full')
+
+  // Loaded again after the person hid it: it stays hidden.
+  await hide($)
+  await $.tool.call({ tool: 'Skill', skill: 'orc:orc' } as never)
+  await clock.settle()
+  expect([...panes]).toEqual([])
+})
+
+test("the person's own /orc:orc opens the pane, with skill.prompt never heard", async ($, on) => {
+  const { clock, panes, pulse } = host($, on, REPO)
+  await $.session.start(START)
+  await $.prompt.submit({ text: '/review', command: { name: 'review', args: '' }, wait: false } as never)
+  await clock.settle()
+  expect([...panes]).toEqual([])
+
+  await $.prompt.submit({ text: '/orc:orc', command: { name: 'orc:orc', args: '' }, wait: false } as never)
+  await clock.settle()
+  expect([...panes]).toEqual(['pulse-live'])
+  expect(pulse().pane).toBe('full')
+})
+
+test('a /orc:orc the person did not send opens nothing', async ($, on) => {
+  const { clock, panes } = host($, on, REPO)
+  await $.session.start(START)
+  for (const [origin, isMeta] of [
+    [{ kind: 'plugin', name: 'other' }, undefined],
+    [{ kind: 'peer' }, undefined],
+    [undefined, true],
+  ] as const) {
+    await $.prompt.submit({ text: '/orc:orc', command: { name: 'orc:orc', args: '' }, origin, isMeta, wait: false } as never)
+  }
+  await clock.settle()
+  expect([...panes]).toEqual([])
+})
