@@ -5,4 +5,4 @@ exists: false
 ---
 
 No `pulse/` folder is made in the working tree either: the chat's file goes
-under the git directory, never beside the code.
+under the temporary folder, never beside the code.

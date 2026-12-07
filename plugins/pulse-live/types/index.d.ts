@@ -5,8 +5,9 @@ export type Unit = { sym: string; ref?: string; url?: string; name: string; stat
 export type Step = { name: string; sym: string; fact: string }
 
 /**
- * What the pulse skill writes to `<git dir>/pulse.json`, or outside a git
- * repository to `~/.claude/pulse/boards/<session id>.json`: the board as printed.
+ * What the pulse skill writes to `$TMPDIR/pulse/<session id>.json` (before
+ * 0.6.0, to `<git dir>/pulse/<session id>.json`, or outside a git repository
+ * `~/.claude/pulse/boards/<session id>.json`): the board as printed.
  */
 export type Board = {
   title: string
@@ -48,6 +49,21 @@ export type Auto = {
   terminal?: { workspace?: string; surface: string; socket?: string }
 }
 
+/**
+ * The session's context fill and cost as the engine counts them (the status
+ * line's figures). Each is left out while the engine has none.
+ */
+export type Usage = {
+  /** The last response's input against the model's context window, a whole percentage. */
+  contextPercent?: number
+  /** That input, in tokens. */
+  contextTokens?: number
+  /** The model's context window, in tokens. */
+  contextWindow?: number
+  /** What the session has cost so far in US dollars, as `/cost` totals it: an estimate, not the bill. */
+  costUsd?: number
+}
+
 /** One chat's record; `v` is bumped on any breaking change. */
 export type PulseRecord = {
   v: 1
@@ -75,6 +91,14 @@ export type PulseRecord = {
    * this process, and after the person's last prompt.
    */
   board?: Board
+  /**
+   * The file the chat's main conversation last said, in its own pulse call,
+   * it wrote its board to: under that call's `$TMPDIR`, which may not be a
+   * reader's. Absent until a pulse from 0.6.0 on has written one.
+   */
+  boardPath?: string
+  /** The session's context fill and cost, as last measured. */
+  usage?: Usage
 }
 
 /** How the pane stands: the whole board, a few lines of it, or not up. */

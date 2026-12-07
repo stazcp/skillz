@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The workspace is a plain folder for an invented app, in no git repository,
-# so the board goes to this chat's own file under the run's temporary home.
+# so the board goes to this chat's own file under pulse/ in $TMPDIR, as it does inside one.
 set -euo pipefail
 # The run's temporary home is itself a git repository, and git looks upward
 # for one. A `.git` file that names no repository stops it here: git then

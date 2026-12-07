@@ -34,12 +34,20 @@ With a board ([pulse](../pulse) has printed one in this chat):
 - the board's question while it is still open (below), which is what is
   cut first when the row runs out of room;
 - `/pulse-live to answer`, when the question has answers to pick from and
-  the row has the room left.
+  the row has the room left;
+- `ctx 42%  ~$1.87` last: the session's context window fill and what it has
+  cost so far, as Claude Code itself counts them (the status line's figures,
+  from `$.session.usage()`). The cost is Claude Code's own estimate, not the
+  bill, so it carries a `~`; on a subscription, usage inside the plan is not
+  billed in dollars. The fill turns the warning colour at 80% and the error
+  colour at 95%. Either is left out while Claude Code has no figure for it
+  (no fill before the first response, no cost where the host keeps none).
+  It is cut before the question when the row runs out of room.
 
 With no board (pulse has not printed one in this chat):
 
 ```
-◆ lumen  feat/search  #12 ✔2/3  idle  1 agent out
+◆ lumen  feat/search  #12 ✔2/3  idle  1 agent out  ctx 42%  ~$1.87
 ◆ scratch  idle
 ```
 
@@ -47,7 +55,8 @@ With no board (pulse has not printed one in this chat):
   how the PR ended once it is no longer open;
 - `working` while a turn runs, otherwise how the last one ended: `idle`,
   `aborted`, `error` or `refusal`;
-- agents still out, as of the last turn end.
+- agents still out, as of the last turn end;
+- the context fill and the cost, as above.
 
 Whatever the record lacks is left out, so outside git the row is the folder
 and the turn. The row is always one row, cut to the width it has.
@@ -67,7 +76,7 @@ hides it. Beside the transcript, where there is room, it is the whole board:
 
 ```
 ◆ lumen  Search rework                              m: minimize
-feat/search · 2 changed · 2 ahead · #12 ✔2/3 · 1 agent out
+feat/search · 2 changed · 2 ahead · #12 ✔2/3 · 1 agent out · ctx 42% · ~$1.87
 
 ◆ Search   needs you  #12
 · Filters  queued     #13
@@ -84,7 +93,8 @@ Needs you: Fix locale here or later?
 1: here  2: later
 ```
 
-Top to bottom: the product and title, what code read for free, then the
+Top to bottom: the product and title, what code read for free (and the
+context fill and cost, as in the row), then the
 queue, the steps and the question as pulse printed them. References are
 links. A terminal with no links of its own spells the address out after the
 reference, which is why the reference is the last column.
@@ -131,8 +141,12 @@ In an orc session the pane opens without `/pulse-live`, in the same state
 line in the chat from the first board on. An orc session is one Claude Code
 runs as orc's agent (`claude --agent orc:orchestrator`, which the engine
 reports as the session's agent), or one where orc's skill was loaded
-(`/orc`). It opens as the session starts, or as the skill loads; where no
-surface draws a pane yet, it is shown at the first turn start one does.
+(`/orc`). The skill is heard loading three ways: the skill's own prompt, the
+main conversation's call of the Skill tool for `orc:orc`, and your own
+`/orc:orc`, so the pane still opens where managed settings put a hook of
+their own ahead of this mod's that keeps the first from it. It opens as the
+session starts, or as the skill loads; where no surface draws a pane yet, it
+is shown at the first turn start one does.
 
 It opens once per chat. Minimize or hide it as ever: a pane you hid, or
 closed by its mark, stays closed for the rest of that chat, through reloads
@@ -187,9 +201,12 @@ row, the pane and the record, only while all of these hold:
   alone cannot say who wrote it: a board left changed by a subagent's call
   of a tool that writes files (Bash, PowerShell, Edit, Write, NotebookEdit)
   is not this chat's at all, and one the main conversation
-  wrote while such a call ran alongside shows but asks nothing. Calls of
-  every other tool go unwatched, so the mod leaves their background and live
-  output as they are; a board one of those leaves shows, asking nothing;
+  wrote while such a call ran alongside shows but asks nothing. Pulse 0.6.0
+  says in its call where it wrote the board, and only the main
+  conversation's word for that is taken. Calls of the Skill tool are watched
+  too, but only to hear orc's skill load. Calls of every other tool go
+  unwatched, so the mod leaves their background and live output as they
+  are; a board one of those leaves shows, asking nothing;
 - it was written after your last prompt. Any prompt of yours closes it:
   typed in the chat, pressed on a button, or sent with `/pulse-live answer`.
   A notice the session gets (an agent done, a timer, another session's
@@ -262,19 +279,29 @@ looking once the pane is hidden.
     "steps": [{ "name": "tests", "sym": "✔", "fact": "40 passing" }],
     "needsYou": { "question": "Fix locale here or later?", "answers": ["here", "later"] },
     "writtenAt": "2026-01-01T11:58:00Z"
-  }
+  },
+  "boardPath": "/private/var/folders/xy/…/T/pulse/0b6f….json",
+  "usage": { "contextPercent": 42, "contextTokens": 84000, "contextWindow": 200000, "costUsd": 1.874 }
 }
 ```
 
 - `board` is what the [pulse](../pulse) skill last wrote to this chat's own
-  `pulse/<session id>.json` in this worktree's git directory (or, from a
-  pulse before 0.5.0, the `pulse.json` there that the worktree's chats
-  shared, read only when this chat has no file of its own), or outside git
-  to `~/.claude/pulse/boards/<session id>.json`, held to the shape above, and
-  only when this chat wrote it. `needsYou` is there only while the question
-  is still open (When a question shows, above), and a board a subagent wrote
-  is left out. Outside git the file needs pulse 0.4.0 or
-  later; a git too old to give absolute paths (before 2.31) has no board. Pulse stamps the file with `sessionId`, the chat it was
+  `pulse/<session id>.json` under its `$TMPDIR` (pulse 0.6.0 on: the sandbox
+  protects most of `.git` and `~/.claude`, and always lets that folder be
+  written), held to the shape above, and only when this chat wrote it. This
+  mod's `$TMPDIR` is not the sandbox's, so pulse's call prints where it
+  wrote (`pulse-board: <path>`) and the mod takes the path from the main
+  conversation's call, never a subagent's, and only when it is absolute and
+  ends in `pulse/<this chat's id>.json`. Until a call has said so, and as a
+  fallback, it reads where an older pulse wrote: `pulse/<session id>.json`
+  in this worktree's git directory (or, from a pulse before 0.5.0, the
+  `pulse.json` there that the worktree's chats shared, read only when this
+  chat has no file of its own), or outside git
+  `~/.claude/pulse/boards/<session id>.json`. `needsYou` is there only while
+  the question is still open (When a question shows, above), and a board a
+  subagent wrote is left out. From an older pulse, outside git the file needs
+  pulse 0.4.0 or later, and a git too old to give absolute paths (before
+  2.31) has no board. Pulse stamps the file with `sessionId`, the chat it was
   written in, and a record never carries another chat's board: a second chat
   in the same worktree starts with none, so it never shows the first one's
   question. A board from a pulse older than 0.3.1, which has no `sessionId`,
@@ -309,6 +336,17 @@ looking once the pane is hidden.
     `CMUX_SURFACE_ID`, `CMUX_WORKSPACE_ID` and `CMUX_SOCKET_PATH`. The block
     is there only when the surface id is set, and the other two only when
     they are; outside cmux there is no `terminal`.
+- `boardPath`: the file this chat's main conversation last said, in its own
+  pulse call, it wrote its board to; absent until a pulse from 0.6.0 on has.
+  It is the writer's `$TMPDIR`, so a reader in another sandbox may not see
+  the same folder.
+- `usage`: the session's context fill and cost as Claude Code counts them
+  (`$.session.usage()`, the status line's figures): `contextPercent` (the
+  last response's input against the model's window, a whole percentage),
+  `contextTokens`, `contextWindow`, and `costUsd`, an estimate as `/cost`
+  totals it, not the bill. Rewritten at every turn start and turn end and
+  whenever Claude Code measures the context or the cost moving. Each figure
+  is left out while Claude Code has none, and the block with all of them.
 - `pane`: how this chat's pane stands, `full` or `compact` while it is on
   screen, `closed` otherwise (gone, hidden behind another pane, or gone with
   a `/clear`). Written the moment it changes; `closed` once the chat ends or
@@ -334,8 +372,9 @@ own press or command: it sends the answer you picked as your next prompt. A
 start, a turn start or a turn end waits for git and the write, some tens of
 milliseconds in an ordinary repository, and never for the network.
 
-`board.sessionId`, `name`, `auto.turnStartedAt`, `auto.endedAt` and the
-`working` value of `auto.turn` were added after the first `v: 1` records. They are
+`board.sessionId`, `name`, `boardPath`, `usage`, `auto.turnStartedAt`,
+`auto.endedAt` and the `working` value of `auto.turn` were added after the
+first `v: 1` records. They are
 additions: a reader of the older shape still reads these.
 
 A chat begun with `/clear` gets its record as its first turn starts, not
@@ -365,9 +404,10 @@ before.
 Needs Claude Code 2.1.332 or later, running on your own machine (a hosted
 session writes nothing), on macOS or Linux, and pulse 0.3.1 or later for the
 board (an older pulse does not say which chat wrote it), 0.4.0 or later for a
-board outside git and for the one line in the chat, and 0.5.0 or later for a
-board file of each chat's own in a shared worktree. `git` gives the branch facts
-(2.31 or later for the board and the product name too) and `gh`, signed in,
+board outside git and for the one line in the chat, 0.5.0 or later for a
+board file of each chat's own in a shared worktree, and 0.6.0 or later for a
+board under the sandbox. `git` gives the branch facts (2.31 or later for the
+product name, and for an older pulse's board) and `gh`, signed in,
 the PR; without either the record just has less in it. This
 plugin is a hooks module (a "mod"), an early-access part of Claude Code that
 can change between releases.

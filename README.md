@@ -290,9 +290,9 @@ and detail only when you ask for a row.
 ```
 
 It also keeps the board in a file, stamped with the chat that wrote it, so
-other tools can show it, one file per chat: inside a git repository
-`pulse/<session id>.json` in the git directory (never committed), outside
-one `~/.claude/pulse/boards/<session id>.json`. Only the main conversation
+other tools can show it, one file per chat: `pulse/<session id>.json` under
+`$TMPDIR`, which the sandbox always lets it write (never committed, and never
+in `.git` or `~/.claude`, which the sandbox protects). Only the main conversation
 writes it, never a subagent. That write is one Bash command:
 a session that asks before running Bash asks for it too, and when it is
 refused pulse prints the board and skips the file. While
@@ -318,7 +318,9 @@ When a session starts and at every turn end, code reads the board pulse last
 wrote, plus what it can read for free (branch, changed files, the PR and its
 checks, agents out). The row shows the board's title (or the chat's name,
 once you `/rename` it), its symbols counted and its question, or with no
-board the branch, PR checks, turn and agents out. A board written well before
+board the branch, PR checks, turn and agents out; last, the context window's
+fill and the session's estimated cost as Claude Code counts them
+(`ctx 42%  ~$1.87`). A board written well before
 the rest was read says how old it is. The question shows only while it is
 still open: the chat's main conversation wrote it, in this session, after
 your last prompt. Answer it any way, typed or pressed, and it goes; a
