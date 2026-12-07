@@ -75,8 +75,8 @@ session has none at all.
 hides it. Beside the transcript, where there is room, it is the whole board:
 
 ```
- ◆ lumen  Search rework                                           m: minimize
-feat/search │ 2 changed │ 2 ahead │ #12 ✔2/3 │ ctx ▰▰▰▱▱▱▱▱ 42% │ ~$1.87
+ ◆ lumen  Search rework                ctx ▰▰▰▱▱▱▱▱ 42% · ~$1.87  m: minimize
+feat/search │ 2 changed │ 2 ahead │ #12 ✔2/3
 ─ Queue ─────────────────────────────────────────────────────────────────────
 ◆ Search   needs you  #12
 · Filters  queued     #13
@@ -96,16 +96,22 @@ feat/search │ 2 changed │ 2 ahead │ #12 ✔2/3 │ ctx ▰▰▰▱▱▱�
 
 Top to bottom: the product and title on a band of their own, tinted with
 your theme's fill for your prompts so it reads in light and dark, with the
-pane's `m` control on the right; then a strip of what code read for free and
-the context fill and cost, as in the row, the fill as a meter where the strip
-has the room for one on one line (green, then the warning colour from 80%
-and the error one from 95%, as the figure is); then the queue and the steps
-as pulse printed them, each under a labelled rule; and the question, framed
-in the warning colour with its answers. References are links. A terminal
-with no links of its own spells the address out after the reference, which
-is why the reference is the last column. A surface with no such fill for the
-band draws its own. When the strip does not fit on one line with the meter,
-as with `1 agent out` added to the one above, it shows `ctx 42%` without it.
+context fill and cost at its right, where nothing else moves them, then the
+pane's `m` control; then a strip of what code read for free; then the queue
+and the steps as pulse printed them, each under a labelled rule; and the
+question, framed in the warning colour with its answers. The fill is a meter
+in any pane 30 cells wide or more (green, then the warning colour from 80%
+and the error one from 95%, as the figure is), and `ctx 42%` alone in a
+narrower one. Where the band is short of room the title is cut first and the
+control shortens to `m: −` (`m: +` minimized), and the meter stays whole.
+A strip too long for one line wraps between its facts, so no `│` ends or
+starts a line, and a fact too long for a line of its own, such as a long
+branch in a slim pane, is cut. A table's name column is as wide as its longest name while
+the column after it has the room; where the two do not both fit, the name
+keeps at least about 45% of the width (all of it, if shorter) and the column after
+it has the rest. Whatever is still too long is cut. References are links. A terminal with no links of its
+own spells the address out after the reference, which is why the reference
+is the last column. A surface with no such fill for the band draws its own.
 
 Above the prompt rows are scarce, so each table is cut to what matters now:
 the row to look at first (one waiting on you, else a failed one, else a
@@ -113,8 +119,8 @@ running one) and the two after it, with a count of the rest. That keeps it
 to about a dozen lines:
 
 ```
- ◆ lumen  Search rework                                      m: minimize
-feat/search │ 2 changed │ 2 ahead │ #12 ✔2/3 │ ctx ▰▰▰▱▱▱▱▱ 42% │ ~$1.87
+ ◆ lumen  Search rework           ctx ▰▰▰▱▱▱▱▱ 42% · ~$1.87  m: minimize
+feat/search │ 2 changed │ 2 ahead │ #12 ✔2/3
 ◆ Search   needs you  #12
 · Filters  queued     #13
 · Sorting  queued     #14
@@ -129,10 +135,11 @@ Needs you: Fix locale here or later?
 
 There the parts follow one another with no rule or frame, so no row is
 spent on them. Minimized, it is the head on its band with the symbols
-counted, the row to look at first, and the question:
+counted and the context fill and cost, the row to look at first, and the
+question:
 
 ```
- ◆ lumen  Search rework  ✔2 ▶1 ✖1 ·1                           m: expand
+ ◆ lumen  Search rework  ✔2 ▶1 ✖1 ·1     ctx ▰▰▰▱▱▱▱▱ 42% · ~$1.87  m: expand
 ◆ Search  needs you  #12
 Needs you: Fix locale here or later?
 1: here  2: later

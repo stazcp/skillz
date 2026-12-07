@@ -376,16 +376,20 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
   await $.turn.complete({ ...TURN, reason: 'error' })
   await clock.settle()
 
-  // Narrow, as a slim dock: a name or a fact gives way before a state does,
-  // the columns stay lined up, the question wraps, and there is no room for
-  // the pane's own control.
+  // Narrow, as a slim dock: the strip wraps between its facts, a name up to
+  // its share of the width is whole and what follows it gives way, the
+  // columns stay lined up, the question wraps, and there is no room for the
+  // pane's own control.
   const narrow = await paneOn($, { bodyColumns: 24 })
   expect(narrow.lines).toEqual([
     '◆ lumen  Search rework',
-    'feat/search │ 2 changed │ 2 ahead │ #12 ✔2/4 │ last turn error │ 2 agents out',
+    'feat/search │ 2 changed',
+    '2 ahead │ #12 ✔2/4',
+    'last turn error',
+    '2 agents out',
     rule('Queue', 24),
-    '◆ Search  needs you  #12',
-    '· Filte…  queued',
+    '◆ Search   needs y…  #12',
+    '· Filters  queued',
     rule('Steps', 24),
     '✔ build    done',
     '✔ tests    40 passing',
@@ -410,9 +414,9 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
     writtenAt: BUSY.writtenAt,
   })
   await $.turn.complete(TURN)
-  expect((await paneOn($, { bodyColumns: 24 })).lines.slice(3)).toEqual([
-    '▶ 検索機能   running  #1',
-    '· Filters …  queued   #2',
+  expect((await paneOn($, { bodyColumns: 24 })).lines.slice(-2)).toEqual([
+    '▶ 検索機能    runni…  #1',
+    '· Filters a…  queued  #2',
   ])
 
   // An emoji is two cells wherever it sits in Unicode, and so is a plain
@@ -447,9 +451,10 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
   })
   await $.turn.complete(TURN)
   const long = await paneOn($)
-  expect(long.lines.slice(0, 4)).toEqual([
+  expect(long.lines.slice(0, 5)).toEqual([
     '◆ lumen  Sweep',
-    'feat/search │ 2 changed │ 2 ahead │ #12 ✔2/4 │ 2 agents out │ board 3h old',
+    'feat/search │ 2 changed │ 2 ahead │ #12 ✔2/4 │ 2 agents out',
+    'board 3h old',
     rule('Queue'),
     '· file 1   queued',
   ])
