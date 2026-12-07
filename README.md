@@ -19,12 +19,14 @@ except where the table says so.
 | [presentation](#presentation) | Turn a dense doc or issue into a short animated HTML explainer |
 | [standup](#standup) | A Yesterday / Today / Blockers report from your real GitHub activity |
 | [coach](#coach) | A career coach with memory, kept in your brain vault (needs brain) |
-| [pulse](#pulse) | A boxed status board in the terminal for multi-step work |
+| [pulse](#pulse) | A markdown status board in the terminal for multi-step work |
+| [pulse-live](#pulse-live) | Optional mod for pulse: a row above the prompt that is current at every turn end, the whole board in a pane, and one record per chat on disk |
 | [bro](#bro) | Say the last reply again, plainly, when it ran long or got technical |
 | [executioner](#executioner) | Take an issue to a draft PR that CI and every reviewer have cleared, unattended; never merges (standalone; uses orc's tiers and `/autopilot` if installed) |
 | [verify](#verify) | A one-shot check of your current change that says how well it was verified |
 | [wrap](#wrap) | Clean up worktrees and branches once their PR is done, from a dry-run table; never removes anything that could lose work |
 | [autopilot](#autopilot) | Carry a branch to a merge-ready PR unattended: review, raise, then work reviewers and CI, capped and resumable; never merges unless asked (cleans up with wrap if installed) |
+| [codemap](#codemap) | Internal docs for any codebase, for people and agents: how it works, a folder map, diagrams, where every claim names its file and a script fails CI when one goes stale |
 
 With orc and orc-ledger installed, the prompt shows what is out right now:
 
@@ -49,6 +51,7 @@ With orc and orc-ledger installed, the prompt shows what is out right now:
 /plugin install verify@staz
 /plugin install wrap@staz
 /plugin install autopilot@staz
+/plugin install codemap@staz
 ```
 
 Or, from a checkout of this repo, install them all in one go:
@@ -58,10 +61,12 @@ scripts/install.sh              # every plugin
 scripts/install.sh --with-mods  # every plugin, plus the optional mods
 ```
 
-Mods are optional. A mod is a plugin that runs code inside Claude Code to
-change its interface; the only one here is [orc-ledger](#orc-ledger), a status
-row for orc, which needs Claude Code 2.1.329 or later. They are early access,
-so the plain install leaves them out. `--with-mods` adds them to an existing
+Mods are optional. A mod is a plugin that runs code inside Claude Code, to
+change its interface or to watch a session. There are two here:
+[orc-ledger](#orc-ledger), a status row for orc, which needs Claude Code
+2.1.329 or later, and [pulse-live](#pulse-live), a status row for pulse,
+which needs 2.1.332 or later. They are early access, so the plain
+install leaves them out. `--with-mods` adds them to an existing
 install and leaves out, with a note, any mod your Claude Code is too old for.
 `claude plugin uninstall orc-ledger@staz` takes one off again, and `--dry-run`
 prints the commands without running them.
@@ -253,7 +258,7 @@ brain set up first.
 
 ## pulse
 
-`/pulse` prints a compact boxed status board in the terminal for multi-step
+`/pulse` prints a compact markdown status board in the terminal for multi-step
 work: the queue of units, the steps of the active one, and the one decision
 that needs you. Say "status" or "where are we" and it prints too, and it
 reprints on its own when something changes (a step finishes or fails, a PR is
@@ -283,6 +288,52 @@ and detail only when you ask for a row.
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
 ```
+
+It also keeps the board in a file, stamped with the chat that wrote it, so
+other tools can show it: inside a git repository `pulse.json` in the git
+directory (per worktree, never committed), outside one
+`~/.claude/pulse/boards/<session id>.json`. That write is one Bash command:
+a session that asks before running Bash asks for it too, and when it is
+refused pulse prints the board and skips the file. While
+[pulse-live](#pulse-live)'s pane is on screen, the board is in it, so the
+chat gets one line in its place (title, symbols counted, the question)
+unless you ask to see the board there.
+
+## pulse-live
+
+An optional mod for [pulse](#pulse): where the chat stands, in one row above
+the prompt, with no `/pulse` typed.
+
+```
+◆ lumen  Search rework  ✔3 ▶1 ✖1  needs you: Fix locale here or later?
+```
+
+| | |
+|---|---|
+| `/pulse-live` | Show the board in a pane, asking for one when the chat has none; again to minimize it, again to hide it |
+| `/pulse-live answer <n>` | Send one of the answers the board's question offers, by its number or its words |
+
+When a session starts and at every turn end, code reads the board pulse last
+wrote, plus what it can read for free (branch, changed files, the PR and its
+checks, agents out). The row shows the board's title, its symbols counted and
+its question, or with no board the branch, PR checks, turn and agents out. A
+board written well before the rest was read says how old it is. In the pane
+the question's answers are buttons: click one, or press its digit, and it is
+sent as your next prompt, only ever an answer the board offers. Opened on a
+chat with no board, the pane asks the model for one, so `/pulse` need not
+follow, and while the pane is on screen pulse prints one line in the chat
+instead of the board. The same
+record is kept per chat in `~/.claude/pulse/sessions/`, for a board app to
+read. It watches, and acts only on your own press or command; with
+orc-ledger installed too, each keeps its own row.
+
+```
+/plugin install pulse-live@staz
+```
+
+It works without pulse, with no board to show, and needs Claude Code 2.1.332
+or later. See [its README](plugins/pulse-live/README.md) for the row, the
+pane, the record's shape and how to read it.
 
 ## bro
 
@@ -395,6 +446,50 @@ The ledger, one file per run, lives outside every repo at
 `$SKILLZ_CONTEXT/autopilot/` (default `~/.config/skillz/autopilot/`), so a run
 in a fresh session can resume where the last one stopped.
 
+## codemap
+
+Internal docs for a codebase, written for the people and agents who change
+it: what each part does, where it lives and how the parts talk.
+
+| | |
+|---|---|
+| `/codemap` | Survey the repo and write the doc set under `docs/internal/` |
+| `/codemap <folder>` | Write or refresh the page for one part: for monorepos, or to fill a set in one area at a time |
+| `/codemap update [page]` | Re-check only the pages that name code changed since they were checked |
+| `/codemap check` | Run the checker and report; reads no code, edits nothing |
+| `/codemap check --install` | Copy the checker into the repo so CI can run it |
+
+The set is an index with a "where things are handled" table, an architecture
+page with small Mermaid diagrams, an annotated folder map, a page per part
+on larger repos, the data model, how-to-extend recipes, decisions, and a
+short block in `AGENTS.md` that sends agents to the index first.
+
+Docs are only useful while they are true, so every claim names the file
+that proves it, as a path from the repo root with the function after a `#`
+(`src/billing/invoice.ts#closeInvoice`), and each page records the commit it
+was checked against. What could not be confirmed in code becomes an open
+question, and what the README promises but the code lacks goes on its own
+"planned" page, never among the facts.
+
+That makes staleness checkable without a model. The checker fails on a named
+path or symbol that no longer exists, a broken link, a page with no stamp, a
+secret-shaped string or a value from a local env file, and warns on a
+diagram that is likely not to render. `update` diffs the code from each
+page's own commit and re-reads only what that page names.
+
+It reads env variable names, never values, and skips anything the repo's
+agent-ignore files list. It never writes over docs it did not write: with
+hand-written pages already in the target folder, or a hand-written set of
+the same kind anywhere else in the repo, it writes nothing, lists them and
+asks whether to keep and check yours, write beside it or replace it. In
+`AGENTS.md` and `CLAUDE.md` it only ever touches its own marked block, and
+adds that block to a file you wrote only after asking. It does not commit;
+the pages are drafts until someone who knows the code has read them.
+
+The script is `plugins/codemap/skills/codemap/scripts/codemap.py`
+(`survey`, `check`, `drift`, `stamp`; Python 3.9+, no packages), with unit
+tests in `plugins/codemap/tests`.
+
 ## Private settings
 
 Some skills read optional private settings from one folder: `$SKILLZ_CONTEXT`,
@@ -419,7 +514,8 @@ symlink it to `~/.config/skillz`. `brain` keeps its vault specs separately, in
 ## Development
 
 Each skill plugin has a `claude plugin eval` suite, and a mod has unit tests.
-wrap's script also has unit tests: `python3 -m unittest discover -s plugins/wrap/tests`.
+wrap's and codemap's scripts also have unit tests: `python3 -m unittest discover -s plugins/wrap/tests`
+(or `plugins/codemap/tests`).
 `scripts/eval-changed.sh` runs the suites of whatever a branch changed, and CI
 runs it on every pull request. See [docs/evals.md](docs/evals.md).
 

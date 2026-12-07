@@ -1,58 +1,56 @@
 ---
 name: pulse
-description: Print a compact boxed status board in the terminal for multi-step or multi-layer work — what is done, what is running, what is blocked, and the one thing that needs the user. Use when the user says /pulse, "status", "where are we", "show the board", or asks for a short or glanceable summary of work in progress; and reprint it on your own whenever the state of long-running work changes (a step finishes, something fails, a PR is raised or merged, or you need a decision). Replaces long prose progress reports.
+description: Print a compact markdown status board in the terminal for multi-step or multi-layer work — what is done, what is running, what is blocked, and the one thing that needs the user. Use when the user says /pulse, "status", "where are we", "show the board", or asks for a short or glanceable summary of work in progress; and reprint it on your own whenever the state of long-running work changes (a step finishes, something fails, a PR is raised or merged, or you need a decision). Replaces long prose progress reports.
 ---
 
 # Pulse
 
-The user reads the terminal at a glance. The board is the report: one box, a
-few short lines, nothing they have to parse. Detail exists only when asked for.
+The user reads the terminal at a glance. The board is the report: a title,
+one or two small tables, nothing they have to parse. Detail exists only when
+asked for.
 
 ## The shape
 
-Print it inside a `text` code fence so the columns hold. Inner width is fixed
-at 58 characters; pad every line with spaces so the right border lines up.
+Print plain markdown, never inside a code fence, so the links render.
+When the board has a pane of its own (below), the chat gets one line in
+its place.
 
-```text
-╭─ <project or task name> ─────────────────────────────────╮
-│                                                          │
-│  ◆  1  CSV export                needs you               │
-│  ·  2  PDF export                queued                  │
-│  ·  3  Email delivery            queued                  │
-│                                                          │
-├─ Layer 1 ────────────────────────────────────────────────┤
-│                                                          │
-│  build    ✔  done                                        │
-│  tests    ✔  212 passing                                 │
-│  browser  ✔  export downloads in 2s                      │
-│  review   ✖  dates show in the wrong timezone            │
-│  PR       ·  not raised                                  │
-│  merge    ·  —                                           │
-│                                                          │
-├─ Needs you ──────────────────────────────────────────────┤
-│                                                          │
-│  Convert export dates to UTC, or to the                  │
-│  account's timezone?                  UTC / account      │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-```
+**Checkout rework**
 
-Three sections, top to bottom:
+| | # | Item | State |
+|---|---|---|---|
+| ◆ | [#81](https://github.com/acme/shop/pull/81) | CSV export | needs you |
+| · | [#82](https://github.com/acme/shop/pull/82) | PDF export | queued |
+| · | [#83](https://github.com/acme/shop/pull/83) | Email delivery | queued |
 
-1. **The queue** — every unit of work (layer, PR, phase), numbered in order,
-   one line each: symbol, number, name, state in one or two words.
-2. **The active unit** — its steps, one line each: step name, symbol, a fact.
-   Use the steps that are real for this work; build / tests / browser /
-   review / PR / merge is the usual set for code. Omit this section when
-   nothing is active.
-3. **Needs you** — the single decision or action blocking progress, phrased
+| Step | | Fact |
+|---|---|---|
+| build | ✔ | done |
+| tests | ✔ | 212 passing |
+| browser | ✔ | export downloads in 2s |
+| review | ✖ | dates show in the wrong timezone |
+| PR | ✔ | [#81](https://github.com/acme/shop/pull/81) raised |
+| merge | · | — |
+
+**Needs you:** Convert export dates to UTC, or to the account's timezone? — UTC / account
+
+Top to bottom:
+
+1. **Title** — a short bold line naming the project or task.
+2. **The queue table** — every unit of work (layer, PR, phase) in order, one
+   row each: symbol, number, name, state in one or two words.
+3. **The active unit's steps table** — one row per step: step name, symbol, a
+   fact. Use the steps that are real for this work; build / tests / browser /
+   review / PR / merge is the usual set for code. Omit it when nothing is
+   active.
+4. **Needs you** — the single decision or action blocking progress, phrased
    as a question with its answers (`yes / no`, or two or three named
-   options). Omit the section entirely when nothing is needed.
+   options), as `**Needs you:** <question> — answers`. Omit the line entirely
+   when nothing is needed.
 
 ## Symbols
 
-Only these, because each is one column wide in a terminal. No emoji: most
-render two columns wide and break the right border.
+Only these.
 
 | Symbol | Means |
 |---|---|
@@ -76,8 +74,11 @@ render two columns wide and break the right border.
   the one that unblocks the most and hold the rest.
 - **Keep it under about 22 lines.** More than six queue items: show the
   active one, the next two, and `· +N more queued`.
-- **Truncate, never wrap, inside a row.** A fact that does not fit in the row
-  is too long; shorten it. Only the Needs you text may run to a second line.
+- **Every reference is a link.** Every PR, issue, run or commit in the board
+  is a markdown link, e.g. `[#81](https://github.com/<owner>/<repo>/pull/81)`,
+  never a bare number.
+- **Keep cells short.** A fact that does not fit in a cell is too long;
+  shorten it.
 - **Nothing above the board, at most two lines below it.** The lines below
   are for something that cannot wait and does not fit a row — a risk the user
   must know about now. Otherwise print the board alone.
@@ -95,6 +96,82 @@ render two columns wide and break the right border.
 The board never expands on its own. When the user says "details", "why", or
 names a row ("what failed in review?"), answer that row only, in a few short
 lines or a small list, then stop. Offer nothing further unless asked.
+
+## Keep the board in a file
+
+Other tools (a status row, a board pane) show the board without asking you,
+so the board also lives in a file: inside a git repository, `pulse.json` in
+the repository's git directory; outside one, this chat's own file under
+`~/.claude/pulse/boards/`. Write it in one Bash call every time you print
+the board, before you print: when the user asks for it, changed or not (a
+reprint with `no change since` too), and when you print on your own because
+it changed. A pane may be waiting on that file.
+
+```sh
+id="${CLAUDE_CODE_SESSION_ID:-}"; case "$id" in *[!A-Za-z0-9_-]*) id= ;; esac
+if g="$(git rev-parse --git-dir 2>/dev/null)"; then f="$g/pulse.json"
+elif [ -n "$id" ] && mkdir -p "$HOME/.claude/pulse/boards"; then f="$HOME/.claude/pulse/boards/$id.json"
+else f=; fi
+[ -n "$f" ] && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$f" <<'PULSE' && r="$HOME/.claude/pulse/sessions/$id.json" && [ -n "$id" ] && grep -Eq '"pane": *"(full|compact)"' "$r" 2>/dev/null && ! grep -q '"endedAt"' "$r" && echo pane; :
+{"v":1,"sessionId":"__SESSION__","title":"Checkout rework","writtenAt":"__NOW__",
+ "units":[{"sym":"◆","ref":"#81","url":"https://github.com/acme/shop/pull/81","name":"CSV export","state":"needs you"},
+          {"sym":"·","ref":"#82","url":"https://github.com/acme/shop/pull/82","name":"PDF export","state":"queued"},
+          {"sym":"·","ref":"#83","url":"https://github.com/acme/shop/pull/83","name":"Email delivery","state":"queued"}],
+ "steps":[{"name":"build","sym":"✔","fact":"done"},
+          {"name":"tests","sym":"✔","fact":"212 passing"},
+          {"name":"browser","sym":"✔","fact":"export downloads in 2s"},
+          {"name":"review","sym":"✖","fact":"dates show in the wrong timezone"},
+          {"name":"PR","sym":"✔","fact":"#81 raised"},
+          {"name":"merge","sym":"·","fact":"—"}],
+ "needsYou":{"question":"Convert export dates to UTC, or to the account's timezone?","answers":["UTC","account"]}}
+PULSE
+```
+
+- **The board's own fields, nothing more.** `title`; `units`, one entry per
+  queue row, with `ref` and `url` only when the row has a number and a link;
+  `steps`, one entry per row of the steps table with its fact as plain text,
+  `[]` when the board has none; `needsYou`, left out when the board has no
+  Needs you line. Same symbols and the same facts as the printed board: the
+  file never says more than the board does.
+- **Leave `__NOW__` and `__SESSION__` as they are.** The command puts in the
+  time and this chat's id, so a tool that shows the board knows which chat
+  wrote it and never shows one chat's question in another.
+- **Answers are plain words.** `needsYou.answers` holds the answers exactly as
+  the Needs you line lists them. A tool may offer each as a button and send
+  the one picked back as the user's reply, so each is a few words on one
+  line, 40 characters at most (20 in a script written wide, such as Chinese
+  or Japanese), and none starts with `/`, `!` or `#`.
+- **Only those two places.** Inside a git repository the path is the one
+  `git rev-parse --git-dir` prints, so each worktree keeps its own board and
+  nothing is ever committed. Outside one it is
+  `~/.claude/pulse/boards/<this chat's id>.json`; with no chat id the command
+  writes nothing. Never write the file anywhere else, and never into the
+  working tree.
+- **Say nothing about it.** Not that the file was written, and not that it
+  was not. If the call is refused or fails, print the board as usual and do
+  not try again until the board next changes.
+
+## When the board has a pane
+
+The command prints `pane` when the file was written and this chat's pulse
+pane is on screen (the pulse-live mod's record for the chat says its pane is
+up, whole or minimized, and the chat has not ended). The pane then shows the
+whole board, so the chat gets one line in its place, whether the board was
+asked for or printed on your own:
+
+**Checkout rework** ✔4 ✖1 ·1 — needs you: Convert export dates to UTC, or to the account's timezone? — UTC / account
+
+- The title in bold, then the symbols counted: the steps table's when the
+  board has one, else the queue's, each symbol with its count, none at 0.
+- Then the Needs you question and its answers as the board has them, or
+  nothing more when nothing is needed.
+- Nothing above it, no tables, and at most the two lines below it the board
+  allows.
+- When the command printed nothing (no pane on screen, or the write was
+  refused or failed), print the whole board as usual.
+- When the user asks to see the board here ("print it here", "show the
+  board in chat", "details" with no row named), print the whole board.
+  Details of one row are answered as under Details on request.
 
 ## Where the state comes from
 

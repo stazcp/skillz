@@ -98,6 +98,8 @@ grants_for() {
     verify)       GRANTS=(Write Edit Bash) ;;  # runs git and node tests; Write/Edit granted so "leaves the change unfixed" is a real choice
     wrap)         GRANTS=(Bash) ;;  # runs its finder script and git against the fixture repo
     autopilot)    GRANTS=(Write Bash) ;;  # git and the fixture's offline gh stub; Write for its ledger in the temp HOME
+    pulse)        GRANTS=(Bash) ;;  # writes the board to its file: the fixture repo's git directory, or the temp HOME
+    codemap)  GRANTS=(Write Edit Bash) ;;  # Bash runs its survey/check script and git; Write and Edit for the doc pages (and so "edits nothing" in check mode is a real choice)
     *)          GRANTS=() ;;
   esac
 }

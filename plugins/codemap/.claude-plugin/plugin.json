@@ -1,0 +1,9 @@
+{
+  "name": "codemap",
+  "version": "0.1.0",
+  "description": "Internal docs for any codebase that people and agents can trust: how it works, a folder map, architecture diagrams, the data model and how to extend it, where every claim names the file that proves it and a script fails CI when a named path or symbol is gone. Generate, update only what changed, or just check. Never overwrites docs it did not write; never copies secrets.",
+  "author": { "name": "Staz Christodoulakis", "url": "https://staz.ai" },
+  "homepage": "https://github.com/stazcp/skillz",
+  "repository": "https://github.com/stazcp/skillz",
+  "license": "MIT"
+}

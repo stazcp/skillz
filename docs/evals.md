@@ -3,8 +3,8 @@
 Each skill plugin has a `claude plugin eval` suite under `plugins/<name>/evals/`
 (skill fires on its trigger, the output has the right shape, the never-post /
 never-publish rails hold). A mod has unit tests in place of evals: run
-`claude plugin validate plugins/orc-ledger` and `claude plugin test
-plugins/orc-ledger` (CI does not run these yet). Fixtures are built by each
+`claude plugin validate plugins/<name>` and `claude plugin test
+plugins/<name>` for orc-ledger and pulse-live (CI does not run these yet). Fixtures are built by each
 case's `fixture.sh`, so pass `--scaffold`:
 
 ```sh
@@ -27,7 +27,19 @@ repo; its script also has unit tests, `python3 -m unittest discover -s
 plugins/wrap/tests`. autopilot needs `--allow-tools Write Bash`: Bash for git
 and the offline `gh` stand-in its fixtures put in `bin/gh` (no case talks to
 GitHub), Write for its run ledger under the temp HOME; its fixtures have the
-same real-home guard.
+same real-home guard. pulse needs `--allow-tools Bash` to write its board file
+into the fixture repo's git directory, or outside git under the temp HOME;
+where the sandbox refuses that write, the case grades the call and that the
+reply stays the board alone. The one line pulse prints when the pulse-live
+pane is on screen has no case: the eval runs no session-start hook to stand
+in for the mod's record, and its sandbox refuses the board write that line
+depends on. `plugins/pulse/tests/board-command.sh` covers it instead: it runs
+the board command exactly as the skill has it, under bash and zsh, and checks
+where it writes and that it prints `pane` only when the board was written and
+the record says the pane is on screen. codemap needs `--allow-tools Write Edit Bash`: Bash
+to run its script and git against the fixture repo, Write and Edit for the
+doc pages; its script also has unit tests, `python3 -m unittest discover -s
+plugins/codemap/tests`.
 
 `scripts/eval-changed.sh` runs the suites of the plugins changed against
 `origin/main` (committed and uncommitted), with those grants, in cheap mode
