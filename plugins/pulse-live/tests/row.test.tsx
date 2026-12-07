@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { Plugin } from 'claude-code/testing'
 
-import { BAND, BUSY, END, PANE, SURFACES, command, paneOn, rowOn } from './draw'
+import { BAND, BUSY, END, PANE, SURFACES, command, paneOn, rowOn, rule } from './draw'
 import { BOARD, PR, REPO, SESSION, START, STATUS, TURN, host } from './host'
 
 test('the row shows the board: title, symbols counted, and the question', async ($, on) => {
@@ -183,21 +183,24 @@ test('/pulse-live shows the whole board in a pane, minimizes it, then hides it',
   expect(await command($)).toBe('Pulse board shown. /pulse-live minimizes it.')
   expect([...panes]).toEqual(['pulse-live'])
   for (const surface of SURFACES) {
-    const { lines, links, control } = await paneOn($, {}, surface)
+    const { lines, links, control, band, callout } = await paneOn($, {}, surface)
+    // The head on a band, each table under a labelled rule, and the question
+    // in a frame of the warning colour.
+    expect(band).toBe('userMessageBackground')
+    expect(callout).toBe('warning')
     expect(lines).toEqual([
       '◆ lumen  Search rework',
-      'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · 2 agents out',
-      '',
+      'feat/search │ 2 changed │ 2 ahead │ #12 ✔2/4 │ 2 agents out',
+      rule('Queue'),
       '◆ Search   needs you  #12',
       '· Filters  queued',
-      '',
+      rule('Steps'),
       '✔ build    done',
       '✔ tests    40 passing',
       '✔ browser  results load in 1s',
       '✖ review   results ignore the locale',
       '▶ PR       being raised',
       '· merge    —',
-      '',
       'Needs you: Fix locale here or later?',
       // Each answer the board offers is a button, pressed by its digit.
       '[1: here]  [2: later]',
@@ -217,7 +220,10 @@ test('/pulse-live shows the whole board in a pane, minimizes it, then hides it',
   expect(await command($)).toBe('Pulse board minimized. /pulse-live hides it.')
   expect([...panes]).toEqual(['pulse-live'])
   for (const surface of SURFACES) {
-    const { lines, control } = await paneOn($, {}, surface)
+    const { lines, control, band, callout } = await paneOn($, {}, surface)
+    // Its head keeps the band, and its question is not framed: a few lines.
+    expect(band).toBe('userMessageBackground')
+    expect(callout).toBeUndefined()
     expect(lines).toEqual([
       '◆ lumen  Search rework  ✔3 ▶1 ✖1 ·1',
       '◆ Search  needs you  #12',
@@ -296,9 +302,12 @@ test('above the prompt the whole board keeps to a dozen lines', async ($, on) =>
   // Each table is the row to look at first and the two after it, with a
   // line for the rest, and no line is spent between the parts.
   const short = await paneOn($, { bodyColumns: 96, placement: 'inline' })
+  // Its head keeps the band, and its question is not framed.
+  expect(short.band).toBe('userMessageBackground')
+  expect(short.callout).toBeUndefined()
   expect(short.lines).toEqual([
     '◆ lumen  Search rework',
-    'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · 2 agents out',
+    'feat/search │ 2 changed │ 2 ahead │ #12 ✔2/4 │ 2 agents out',
     '▶ Paging  running  #15',
     '· Export  queued   #16',
     '· Share   queued   #17',
@@ -313,7 +322,8 @@ test('above the prompt the whole board keeps to a dozen lines', async ($, on) =>
 
   // Beside the transcript there is room for all of it.
   const whole = await paneOn($, { bodyColumns: 60, placement: 'dock' })
-  expect(whole.lines).toHaveLength(19)
+  // Its question in a frame, with no line spent before it.
+  expect(whole.lines).toHaveLength(18)
   expect(whole.lines.slice(3, 9)).toEqual([
     '✔ Search   merged   #12',
     '✔ Filters  merged   #13',
@@ -372,18 +382,17 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
   const narrow = await paneOn($, { bodyColumns: 24 })
   expect(narrow.lines).toEqual([
     '◆ lumen  Search rework',
-    'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · last turn error · 2 agents out',
-    '',
+    'feat/search │ 2 changed │ 2 ahead │ #12 ✔2/4 │ last turn error │ 2 agents out',
+    rule('Queue', 24),
     '◆ Search  needs you  #12',
     '· Filte…  queued',
-    '',
+    rule('Steps', 24),
     '✔ build    done',
     '✔ tests    40 passing',
     '✔ browser  results load…',
     '✖ review   results igno…',
     '▶ PR       being raised',
     '· merge    —',
-    '',
     'Needs you: Fix locale here or later?',
     '[1: here]  [2: later]',
   ])
@@ -440,8 +449,8 @@ test('the pane keeps up with the record, and sizes its tables to where it sits',
   const long = await paneOn($)
   expect(long.lines.slice(0, 4)).toEqual([
     '◆ lumen  Sweep',
-    'feat/search · 2 changed · 2 ahead · #12 ✔2/4 · 2 agents out · board 3h old',
-    '',
+    'feat/search │ 2 changed │ 2 ahead │ #12 ✔2/4 │ 2 agents out │ board 3h old',
+    rule('Queue'),
     '· file 1   queued',
   ])
   expect(long.lines.at(-2)).toBe('· file 30  queued')
@@ -499,7 +508,7 @@ test('the pane with no board says so, and with no record says that', async ($, o
   await $.turn.complete(TURN)
   expect((await paneOn($)).lines).toEqual([
     '◆ lumen',
-    'feat/search · 2 changed · 2 ahead',
+    'feat/search │ 2 changed │ 2 ahead',
     '',
     'No board: pulse writes one when asked for /pulse.',
   ])

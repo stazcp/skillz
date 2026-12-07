@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { BUSY, paneOn, rowOn } from './draw'
 import { REPO, START, TURN, host } from './host'
-import { rowOf } from '../hooks/lines'
+import { paneOf, rowOf } from '../hooks/lines'
 
 // The session's context fill and cost, as the engine itself counts them
 // (`$.session.usage()`, the status line's figures), in the record, the row
@@ -18,7 +18,10 @@ test('the record, the row and the pane carry the context fill and the cost', asy
 
   expect(pulse().usage).toEqual({ contextPercent: 42, contextTokens: 84_000, contextWindow: 200_000, costUsd: 1.874 })
   expect(await rowOn($)).toMatch(/ {2}ctx 42% {2}~\$1\.87$/)
-  expect((await paneOn($)).lines[1]).toMatch(/ · ctx 42% · ~\$1\.87$/)
+  // The pane's strip has a meter where it has the room on one line, and
+  // the figure alone where it has not.
+  expect((await paneOn($, { bodyColumns: 100 })).lines[1]).toMatch(/ │ ctx ▰▰▰▱▱▱▱▱ 42% │ ~\$1\.87$/)
+  expect((await paneOn($)).lines[1]).toMatch(/ │ ctx 42% │ ~\$1\.87$/)
 })
 
 test('with a board the figures come last, after the question', async ($, on) => {
@@ -80,4 +83,26 @@ test('a context window filling up is drawn in the warning colour, then the error
   expect(at(42)).toEqual([{ text: 'ctx 42%' }, { text: '~$123', isDim: true }])
   expect(at(80)[0]).toEqual({ text: 'ctx 80%', color: 'warning' })
   expect(at(95)[0]).toEqual({ text: 'ctx 95%', color: 'error' })
+})
+
+test("the pane's meter keeps the warning and error colours, and fills one cell for any fill", () => {
+  const meter = (percent: number) =>
+    paneOf(
+      {
+        v: 1,
+        sessionId: 's',
+        product: 'lumen',
+        cwd: '/w',
+        transcriptPath: '',
+        updatedAt: '2026-01-01T12:00:00Z',
+        auto: { turn: 'idle', agentsOut: 0, lastTurnAt: '2026-01-01T12:00:00Z' },
+        usage: { contextPercent: percent },
+      },
+      { width: 60, isCompact: false, isShort: false },
+    )[1]?.spans.map(({ text, color, isDim }) => [text, color ?? (isDim ? 'dim' : '')])
+  expect(meter(15)).toEqual([['ctx ', 'dim'], ['▰', 'success'], ['▱▱▱▱▱▱▱', 'dim'], [' 15%', '']])
+  expect(meter(1)?.[1]).toEqual(['▰', 'success'])
+  expect(meter(0)?.[1]).toEqual(['', 'success'])
+  expect(meter(85)).toEqual([['ctx ', 'dim'], ['▰▰▰▰▰▰▰', 'warning'], ['▱', 'dim'], [' 85%', 'warning']])
+  expect(meter(97)?.slice(1)).toEqual([['▰▰▰▰▰▰▰▰', 'error'], ['', 'dim'], [' 97%', 'error']])
 })

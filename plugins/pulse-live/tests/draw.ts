@@ -81,14 +81,30 @@ const read = (node: unknown): string => {
   return children.map(read).join(type === 'Box' ? '  ' : '')
 }
 
-/** What the pane draws on a surface: every line top to bottom, its links, its own control. */
+/** The pane's lines top to bottom: a framed callout's own, in their place. */
+const linesOf = (root: unknown): Drawn[] =>
+  ((root as Drawn | undefined)?.children ?? []).flatMap(child => {
+    const line = child as Drawn
+
+    return line.props?.borderStyle === undefined ? [line] : ((line.children ?? []) as Drawn[])
+  })
+
+/** A section's rule as the pane draws it across `width` cells. */
+export const rule = (label: string, width = PANE.props.bodyColumns) =>
+  `─ ${label} ${'─'.repeat(width - label.length - 3)}`
+
+/**
+ * What the pane draws on a surface: every line top to bottom, its links, its
+ * own control, and the frames it draws (the band, a callout) by their colour.
+ */
 export const paneOn = async (
   $: Engine,
   props: { bodyColumns?: number; placement?: 'dock' | 'inline' | 'widget' } = {},
   surface: (typeof SURFACES)[number] = 'terminal',
 ) => {
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, ...props }, surface })
-  const [, ...lines] = await ui.findAll({ type: 'Box' })
+  const lines = linesOf(await ui.find({ type: 'Box' }))
+  const boxes = await ui.findAll({ type: 'Box' })
   const links = await ui.findAll({ type: 'Link' })
   const control = await ui.find({ type: 'Button', key: 'size' })
   await ui.unmount()
@@ -97,6 +113,8 @@ export const paneOn = async (
     lines: lines.map(line => read(line).trimEnd()),
     links: links.map(link => [link.text, link.props.href]),
     control: control?.props.label,
+    band: boxes.find(box => box.props.backgroundColor !== undefined)?.props.backgroundColor,
+    callout: boxes.find(box => box.props.borderStyle !== undefined)?.props.borderColor,
   }
 }
 
