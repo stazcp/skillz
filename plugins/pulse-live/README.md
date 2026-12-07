@@ -23,14 +23,16 @@ With a board ([pulse](../pulse) has printed one in this chat):
 ◆ lumen  Search rework  ✔2 ▶1 ✖1 ·1  12m old  needs you: Fix locale here or later?  /pulse-live to answer
 ```
 
-- the product, and the board's title unless it only repeats the product;
+- the product, and the chat's name if you have set one with `/rename`, else
+  the board's title, unless it only repeats the product. The name is read
+  afresh at every write, so a rename shows from the next turn start or end;
 - the board's symbols counted: over the steps table when the board has one
   (the work in hand), over the queue when it does not;
 - `12m old`, only when the board lags: it was written a minute or more before
   the record's other facts were read, so it may no longer be true. The age is
   `updatedAt` less `board.writtenAt`;
-- the board's question, which is what is cut first when the row runs out of
-  room;
+- the board's question while it is still open (below), which is what is
+  cut first when the row runs out of room;
 - `/pulse-live to answer`, when the question has answers to pick from and
   the row has the room left.
 
@@ -169,9 +171,31 @@ answer goes out under your name:
   not all strings is no list;
 - nothing is sent while a turn is running: the pane says so, and the buttons
   stay;
-- one answer per question. Once sent, the buttons give way to `sent: later`
-  until the board's question changes, so a second press sends nothing. If the
-  send fails, the pane says so and the buttons come back.
+- one answer per question. Once sent, the answer is your prompt, so the
+  question closes with it and there is nothing left to press. If the send
+  fails, the pane says so and the buttons come back.
+
+### When a question shows
+
+A stale question is never on screen. The board's question shows, in the
+row, the pane and the record, only while all of these hold:
+
+- the board is this chat's own: its file is this chat's, and it names this
+  chat;
+- this chat's main conversation wrote it, in the pulse skill's own Bash
+  call, which this mod watches. Subagents share the chat's id, so the file
+  alone cannot say who wrote it: a board left changed by a subagent's tool
+  call is not this chat's at all, and one the main conversation wrote while a
+  subagent's call that could write files ran alongside asks nothing;
+- it was written after your last prompt. Any prompt of yours closes it:
+  typed in the chat, pressed on a button, or sent with `/pulse-live answer`.
+  A notice the session gets (an agent done, a timer, another session's
+  message) does not, and neither does `/pulse-live` itself.
+
+Anything else shows the board with no question: a board from before a
+resume, or from before a reload of Claude Code, a chat back in a worktree it
+left, a board the mod did not see written. A new board from the main
+conversation asks again.
 
 ### Asking for a board
 
@@ -235,10 +259,14 @@ looking once the pane is hidden.
 }
 ```
 
-- `board` is what the [pulse](../pulse) skill last wrote to `pulse.json` in
-  this worktree's git directory, or outside git to
-  `~/.claude/pulse/boards/<session id>.json`, held to the shape above, and
-  only when this chat wrote it. Outside git the file needs pulse 0.4.0 or
+- `board` is what the [pulse](../pulse) skill last wrote to this chat's own
+  `pulse/<session id>.json` in this worktree's git directory (or, from a
+  pulse before 0.5.0, the `pulse.json` there that the worktree's chats
+  shared, read only when this chat has no file of its own), or outside git
+  to `~/.claude/pulse/boards/<session id>.json`, held to the shape above, and
+  only when this chat wrote it. `needsYou` is there only while the question
+  is still open (When a question shows, above), and a board a subagent wrote
+  is left out. Outside git the file needs pulse 0.4.0 or
   later; a git too old to give absolute paths (before 2.31) has no board. Pulse stamps the file with `sessionId`, the chat it was
   written in, and a record never carries another chat's board: a second chat
   in the same worktree starts with none, so it never shows the first one's
@@ -279,6 +307,9 @@ looking once the pane is hidden.
   a `/clear`). Written the moment it changes; `closed` once the chat ends or
   the mod is turned off. Pulse prints one line in the chat
   in place of the board only while it is `full` or `compact`.
+- `name` is the chat's name as you last set it with `/rename` (the last
+  `custom-title` line of the transcript), read at every write; absent for a
+  chat never renamed.
 - `product` is the folder name of the repository's main checkout, the same for
   every worktree of it; outside git, the folder the session is in.
 - `cwd` is the folder the session is in, and `sessionId` the chat's id, which
@@ -296,8 +327,8 @@ own press or command: it sends the answer you picked as your next prompt. A
 start, a turn start or a turn end waits for git and the write, some tens of
 milliseconds in an ordinary repository, and never for the network.
 
-`board.sessionId`, `auto.turnStartedAt`, `auto.endedAt` and the `working`
-value of `auto.turn` were added after the first `v: 1` records. They are
+`board.sessionId`, `name`, `auto.turnStartedAt`, `auto.endedAt` and the
+`working` value of `auto.turn` were added after the first `v: 1` records. They are
 additions: a reader of the older shape still reads these.
 
 A chat begun with `/clear` gets its record as its first turn starts, not
@@ -327,7 +358,8 @@ before.
 Needs Claude Code 2.1.332 or later, running on your own machine (a hosted
 session writes nothing), on macOS or Linux, and pulse 0.3.1 or later for the
 board (an older pulse does not say which chat wrote it), 0.4.0 or later for a
-board outside git and for the one line in the chat. `git` gives the branch facts
+board outside git and for the one line in the chat, and 0.5.0 or later for a
+board file of each chat's own in a shared worktree. `git` gives the branch facts
 (2.31 or later for the board and the product name too) and `gh`, signed in,
 the PR; without either the record just has less in it. This
 plugin is a hooks module (a "mod"), an early-access part of Claude Code that

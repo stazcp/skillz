@@ -1,5 +1,5 @@
 ---
-description: Inside a git repository, the board is also written as JSON to pulse.json in the git directory, in one Bash call, and the reply is still the board alone.
+description: Inside a git repository, the board is also written as JSON to this chat's own file under pulse/ in the git directory, in one Bash call, and the reply is still the board alone.
 tags: [pulse, file]
 model: sonnet
 max_turns: 8

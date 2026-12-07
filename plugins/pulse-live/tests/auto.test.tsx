@@ -14,7 +14,7 @@ const hide = async ($: Parameters<typeof command>[0]) => {
 }
 
 test('a session run as orc opens the pane at its start, asking for nothing', async ($, on) => {
-  const { clock, panes, prompts, pulse } = host(on, { ...REPO, agent: ORC })
+  const { clock, panes, prompts, pulse } = host($, on, { ...REPO, agent: ORC })
 
   await $.session.start(START)
   await clock.settle()
@@ -31,7 +31,7 @@ test('a session run as orc opens the pane at its start, asking for nothing', asy
 })
 
 test('a pane the person closed stays closed for that chat', async ($, on) => {
-  const { clock, panes, pulse } = host(on, { ...REPO, agent: ORC })
+  const { clock, panes, pulse } = host($, on, { ...REPO, agent: ORC })
   await $.session.start(START)
   await clock.settle()
 
@@ -50,7 +50,7 @@ test('a pane the person closed stays closed for that chat', async ($, on) => {
 })
 
 test('a pane closed by its own mark stays closed too', async ($, on) => {
-  const { clock, panes, pulse } = host(on, { ...REPO, agent: ORC })
+  const { clock, panes, pulse } = host($, on, { ...REPO, agent: ORC })
   await $.session.start(START)
   await clock.settle()
 
@@ -64,7 +64,7 @@ test('a pane closed by its own mark stays closed too', async ($, on) => {
 })
 
 test('a new chat in an orc session gets its pane again', async ($, on) => {
-  const { clock, panes, pulse, world } = host(on, { ...REPO, agent: ORC })
+  const { clock, panes, pulse, world } = host($, on, { ...REPO, agent: ORC })
   await $.session.start(START)
   await clock.settle()
   await hide($)
@@ -78,7 +78,7 @@ test('a new chat in an orc session gets its pane again', async ($, on) => {
 })
 
 test('loading the orc skill opens the pane, in that chat only', async ($, on) => {
-  const { clock, panes, pulse, world } = host(on, REPO)
+  const { clock, panes, pulse, world } = host($, on, REPO)
   await $.session.start(START)
   await clock.settle()
 
@@ -111,7 +111,7 @@ test('loading the orc skill opens the pane, in that chat only', async ($, on) =>
 
 for (const agent of [undefined, 'tester:helper', 'orchestrator']) {
   test(`a session run as ${agent ?? 'no agent'} is as it was: no pane until /pulse-live`, async ($, on) => {
-    const { clock, panes, pulse } = host(on, { ...REPO, ...(agent === undefined ? {} : { agent }) })
+    const { clock, panes, pulse } = host($, on, { ...REPO, ...(agent === undefined ? {} : { agent }) })
     await $.session.start(START)
     await $.turn.start(START_TURN)
     await $.turn.complete({ ...TURN, turnId: 't2' })
@@ -122,7 +122,7 @@ for (const agent of [undefined, 'tester:helper', 'orchestrator']) {
 }
 
 test('a pane nothing draws at the start is shown once a surface draws it', async ($, on) => {
-  const { clock, panes, pulse, world } = host(on, { ...REPO, agent: ORC, unplaced: 'no-surface' })
+  const { clock, panes, pulse, world } = host($, on, { ...REPO, agent: ORC, unplaced: 'no-surface' })
   await $.session.start(START)
   await clock.settle()
   // Open in the engine, but on no screen: the record says so, and the row stays.
