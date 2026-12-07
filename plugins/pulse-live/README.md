@@ -297,7 +297,7 @@ looking once the pane is hidden.
   that file it checks, with one `ls -ldn` that follows no link, that no
   other user could have put or swapped it: the file is a plain file of
   yours, and its `pulse` folder and the folder above that are yours, real
-  folders, and writable by no group or other user. A board that fails is not
+  folders, writable by no group or other user, with no access list (`+`). A board that fails is not
   read, so one under a shared folder such as `/tmp` shows nothing. Where
   neither `$TMPDIR` nor the cache folder is yours alone (a `~/.cache` left
   group-writable by a umask of 002, common on Debian, Ubuntu and RHEL, or

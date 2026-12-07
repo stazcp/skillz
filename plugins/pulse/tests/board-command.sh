@@ -15,6 +15,20 @@ import re, sys
 text = open(sys.argv[1]).read()
 open(sys.argv[2], 'w').write(re.search(r"```sh\n(.*?)```", text, re.S).group(1))
 PY
+# An `ls` that shows the folder in $PLUS_DIR with `+` after its mode, as GNU
+# ls shows an access list, and is this system's ls for everything else.
+shim="$tmp/shim"; mkdir -p "$shim"
+real_ls=$(command -v ls)
+cat > "$shim/ls" <<SHIM
+#!/bin/sh
+last=; for a; do last=\$a; done
+if [ -n "\${PLUS_DIR:-}" ] && [ "\$last" = "\$PLUS_DIR" ]; then
+  "$real_ls" "\$@" | sed '1s/^\(d[-rwxsStT]\{9\}\)[.@]\{0,1\}/\1+/'
+else
+  exec "$real_ls" "\$@"
+fi
+SHIM
+chmod +x "$shim/ls"
 fails=0
 check() { # <name> <expected output> <actual output>
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: wanted '$2', got '$3'"; fails=$((fails + 1)); fi
@@ -123,6 +137,20 @@ pane" "$(run "$plain" s-1)"
   ln -s "$tmp/$sh/target" "$tmp/$sh/linked/pulse"
   bad "pulse folder that is a link" "$tmp/$sh/linked"
   check "$sh: pulse folder that is a link: nothing where it leads" "" "$(ls -A "$tmp/$sh/target")"
+  # An access list, as GNU ls marks one with `+`: an `ls` that marks the
+  # folder named in $PLUS_DIR so, whatever this system's own ls shows.
+  plus() { # <folder to mark> <TMPDIR>
+    (cd "$plain" && env -u XDG_CACHE_HOME PATH="$shim:$PATH" PLUS_DIR="$1" HOME="$home" TMPDIR="$2" \
+      CLAUDE_CODE_SESSION_ID=s-9 "$sh" "$tmp/cmd.sh" 2>/dev/null)
+  }
+  mkdir -p "$tmp/$sh/acl/pulse" && chmod 700 "$tmp/$sh/acl/pulse"
+  check "$sh: pulse folder with an access list: says nothing" "" "$(plus "$tmp/$sh/acl/pulse" "$tmp/$sh/acl")"
+  check "$sh: pulse folder with an access list: no board" "no" "$(there "$tmp/$sh/acl/pulse/s-9.json")"
+  rm -f "$cache/s-9.json"
+  check "$sh: TMPDIR with an access list: the cache folder" "pulse-board: $cache/s-9.json" \
+    "$(plus "$tmp/$sh/acl" "$tmp/$sh/acl")"
+  check "$sh: an ls marking only another folder changes nothing" "pulse-board: $tmp/$sh/acl/pulse/s-9.json" \
+    "$(plus "$tmp/$sh/elsewhere" "$tmp/$sh/acl")"
   mkdir -p "$tmp/$sh/readable/pulse" && chmod 755 "$tmp/$sh/readable/pulse"
   check "$sh: a pulse folder others can only read is used" "pulse-board: $tmp/$sh/readable/pulse/s-9.json" \
     "$(runIn "$tmp/$sh/readable")"

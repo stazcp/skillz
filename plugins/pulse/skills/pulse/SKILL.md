@@ -110,7 +110,7 @@ that file.
 
 ```sh
 id="${CLAUDE_CODE_SESSION_ID:-}"; case "$id" in *[!A-Za-z0-9_-]*) id= ;; esac
-ok() { ls -ldn "$1" 2>/dev/null | awk -v u="$(id -u)" 'NR==1 { y = $3 == u && $1 ~ /^d....[^w]..[^w]/ } END { exit !y }'; }
+ok() { ls -ldn "$1" 2>/dev/null | awk -v u="$(id -u)" 'NR==1 { y = $3 == u && $1 ~ /^d....[^w]..[^w].[.@]?$/ } END { exit !y }'; }
 b="${TMPDIR:-}"; b="${b%/}"; case "$b" in /*[!/]) ok "$b" || b= ;; *) b= ;; esac
 [ -n "$b" ] || { b="${XDG_CACHE_HOME:-$HOME/.cache}"; b="${b%/}"; case "$b" in /*[!/]) [ -d "$b" ] || { ok "${b%/*}" && mkdir -m 700 "$b"; } 2>/dev/null; ok "$b" || b= ;; *) b= ;; esac; }
 [ -n "$id" ] && [ -n "$b" ] && d="$b/pulse" && { [ -d "$d" ] || mkdir -m 700 "$d"; } && ok "$d" && f="$d/$id.json" && n=$(mktemp "$d/.board.XXXXXX") && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$n" <<'PULSE' && mv -f "$n" "$f" && echo "pulse-board: $f" && r="$HOME/.claude/pulse/sessions/$id.json" && grep -Eq '"pane": *"(full|compact)"' "$r" 2>/dev/null && ! grep -q '"endedAt"' "$r" && echo pane; :
@@ -150,7 +150,7 @@ PULSE
   directory or `~/.claude`, which the sandbox protects.
 - **Never in a folder others can write.** `$TMPDIR` is used only when it is
   a real folder (not a link) that is yours and that no group or other user
-  can write, as macOS's and the sandbox's own are; unset, `/tmp` or any
+  can write, with no access list (`+`), as macOS's and the sandbox's own are; unset, `/tmp` or any
   shared folder falls back to the cache folder, which must pass the same
   test (made, when it is missing, only inside a folder that passes). In it the command makes `pulse/` with mode 700 and writes only when
   `pulse/` passes the test too; when nothing passes it writes nothing, and

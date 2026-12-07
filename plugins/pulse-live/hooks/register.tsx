@@ -73,8 +73,9 @@ const PULSE_CALL = /<<-?\s*['"]?PULSE\b/
 // what the call printed, never worked out here.
 const BOARD_LINE = /^pulse-board: (\/[^\n]*)$/m
 // A folder only its owner can write, as `ls -ldn` shows it: a folder, not a
-// link, with no group or other write bit.
-const OWN_DIR = /^d....[^w]..[^w]/
+// link, with no group or other write bit and no access list (`+`); `@`
+// (attributes) and `.` (a security context) give no one else a way in.
+const OWN_DIR = /^d....[^w]..[^w].[.@]?$/
 // The tools whose calls are watched: the pulse skill's Bash, what a subagent
 // writes a file with, and the Skill tool, which loads orc's skill. A hook that
 // may hear a tool turns off, for that tool, a web fetch's or search's move to

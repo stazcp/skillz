@@ -174,6 +174,9 @@ for (const [what, given] of [
   ['a folder above it that is shared, like /tmp', { tmpBase: { mode: 'drwxrwxrwt', uid: 0 } }],
   ['a folder above it someone else owns', { tmpBase: { uid: 502 } }],
   ['a folder above it others in its group can write', { tmpBase: { mode: 'drwxrwxr-x' } }],
+  // `+`: an access list, as GNU ls marks one; it may let others write.
+  ['a pulse folder with an access list', { tmpDir: { mode: 'drwx------+' } }],
+  ['a folder above it with an access list', { tmpBase: { mode: 'drwx------+' } }],
 ] as const) {
   test(`${what} is never read`, async ($, on) => {
     const { pulse, reads, world } = host($, on, { ...SANDBOXED, ...given })
@@ -183,6 +186,15 @@ for (const [what, given] of [
     expect(pulse().board).toBeUndefined()
     expect(pulse().boardPath).toBeUndefined()
     expect(reads()).not.toContain(tmpOf())
+  })
+}
+
+for (const mode of ['drwx------@', 'drwx------.']) {
+  test(`a pulse folder marked ${mode.at(-1)} (attributes, a security context) is read`, async ($, on) => {
+    const { pulse, world } = host($, on, { ...SANDBOXED, tmpDir: { mode }, tmpBase: { mode } })
+    await $.session.start(START)
+    await wrote($, world, board())
+    expect(pulse().board.needsYou.question).toBe('Fix locale here or later?')
   })
 }
 
