@@ -1,8 +1,8 @@
 # pulse-live
 
 Shows where a chat stands without asking the model: a row above the prompt
-that is always current, the board in a pane when you ask for it, with its
-question's answers to press, and one record per chat on disk for a tool
+that is always current, the board in a pane when you ask for it (or on its
+own in an orc session), with its question's answers to press, and one record per chat on disk for a tool
 outside the conversation.
 
 ```
@@ -121,6 +121,24 @@ Claude Code decides where a pane sits: beside the transcript on a fullscreen
 terminal of 110 columns or more, above the prompt otherwise, where it gets a
 third of the screen. Its close mark hides it too. How it stands (whole,
 minimized, hidden) is kept for the session.
+
+### Opened on its own in an orc session
+
+In an orc session the pane opens without `/pulse-live`, in the same state
+`/pulse-live` leaves it (`pane: full` in the record), so pulse prints its one
+line in the chat from the first board on. An orc session is one Claude Code
+runs as orc's agent (`claude --agent orc:orchestrator`, which the engine
+reports as the session's agent), or one where orc's skill was loaded
+(`/orc`). It opens as the session starts, or as the skill loads; where no
+surface draws a pane yet, it is shown at the first turn start one does.
+
+It opens once per chat. Minimize or hide it as ever: a pane you hid, or
+closed by its mark, stays closed for the rest of that chat, through reloads
+of this mod; one you opened or closed with `/pulse-live` before it opened is
+left to you too. A new chat (`/clear`) in a session run as orc's agent opens
+it again; one in a session that only loaded the skill does not, until the
+skill is loaded there. Opened on its own it asks for no board: nothing is
+sent that you did not send. Any other session is unchanged.
 
 ### Answering the board's question
 

@@ -1,7 +1,7 @@
 {
   "name": "pulse-live",
-  "version": "0.3.0",
-  "description": "A live row for pulse: one row above the prompt, current at every turn end, with the board the pulse skill last wrote in this chat (title, symbols counted, the question for you) or, with no board, the branch, PR checks and agents out. /pulse-live shows the board in a pane, asking the model for one when the chat has none, minimizes it, hides it; the question's answers are buttons, and picking one sends it as your next prompt. The same record is kept per chat in ~/.claude/pulse/sessions/<session id>.json. Watches; acts only on your own press or command.",
+  "version": "0.4.0",
+  "description": "A live row for pulse: one row above the prompt, current at every turn end, with the board the pulse skill last wrote in this chat (title, symbols counted, the question for you) or, with no board, the branch, PR checks and agents out. /pulse-live shows the board in a pane (opened on its own once per chat in an orc session), asking the model for one when the chat has none, minimizes it, hides it; the question's answers are buttons, and picking one sends it as your next prompt. The same record is kept per chat in ~/.claude/pulse/sessions/<session id>.json. Watches; acts only on your own press or command.",
   "author": {
     "name": "Staz Christodoulakis",
     "url": "https://staz.ai"

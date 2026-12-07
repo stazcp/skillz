@@ -57,6 +57,11 @@ const CUT = 'Asked for a board, but the turn ended before one came: open the pan
 // board printed mid-turn shows without waiting for the turn to end. Reading
 // only; nothing is ever sent on the clock's account.
 const POLL_MS = 3_000
+// An orc session: one run as orc's agent (`claude --agent orc:orchestrator`),
+// or one where orc's skill was loaded (`/orc`). Its pane opens on its own.
+const ORC_AGENT = 'orc:orchestrator'
+const isOrcSkill = (skill: string, plugin?: string) =>
+  skill === 'orc:orc' || (skill === 'orc' && plugin === 'orc')
 
 const prCache = atom({ plugin: 'pulse-live', key: 'prCache' } as const, {} as PrCache, {
   shape: 'pr-cache-1',
@@ -79,6 +84,12 @@ const answered = atom({ plugin: 'pulse-live', key: 'answered' } as const, null a
 // What became of the ask for a board `/pulse-live` made, while the chat has
 // none: a line for the pane. None once a board is in the record.
 const asking = atom({ plugin: 'pulse-live', key: 'asking' } as const, null as string | null)
+// The chat whose pane is the person's from now on: opened once on its own in
+// an orc session, or already opened or closed by the person. Never opened on
+// its own again for that chat, so a pane they closed stays closed.
+const autoOpened = atom({ plugin: 'pulse-live', key: 'autoOpened' } as const, null as string | null)
+// The chat in which orc's skill was loaded.
+const orcSkill = atom({ plugin: 'pulse-live', key: 'orcSkill' } as const, null as string | null)
 
 /** A command's stdout, or undefined when it failed, timed out or is not there. */
 const run = async (
@@ -478,6 +489,36 @@ const watch = ($: EngineInterface) => {
   $.clock.after(POLL_MS, () => void tick().catch(stop))
 }
 
+/** Marks this chat's pane as the person's: it is not opened on its own again. */
+const settle = async ($: EngineInterface) => {
+  const sessionId = await $.session.id()
+  await update($, autoOpened, () => sessionId)
+}
+
+/**
+ * In an orc session, opens the pane once per chat, as `/pulse-live` does but
+ * asking for no board: nothing is sent that the person did not send. A pane
+ * no surface draws yet stays open in the engine, and is taken as shown at the
+ * first turn a surface draws it. Never again once it has been shown, or once
+ * the person has opened or closed it, so a closed pane stays closed.
+ */
+const autoOpen = async ($: EngineInterface) => {
+  const [sessionId, done, skilled, info] = await Promise.all([
+    $.session.id(),
+    read($, autoOpened),
+    read($, orcSkill),
+    $.session.info(),
+  ])
+  if (done === sessionId || sessionId === ended) return
+  if (info.agentType !== ORC_AGENT && skilled !== sessionId) return
+  const up = (await $.ui.panes()).find(pane => pane.id === PANE)
+  const isPlaced = up === undefined ? (await $.ui.open({ id: PANE, title: TITLE })).isPlaced : up.isPlaced
+  if (!isPlaced) return
+  await update($, autoOpened, () => sessionId)
+  // A pane already up as the person left it (minimized, say) stays as it is.
+  if ((await read($, view)) === 'closed') await show($, 'full')
+}
+
 /**
  * True while a turn of the main conversation runs, by its own start and end.
  * Never the engine's `busy`, which background agents keep up too, and an
@@ -685,6 +726,7 @@ export const register: Register = on => {
     // The engine's `busy` is not read as a main turn: background agents keep
     // it up too, and a flag set from it would hold every answer back.
     await record($)
+    await autoOpen($).catch(() => undefined)
 
     return started
   }).catch(($, e, next) => next(e))
@@ -721,6 +763,8 @@ export const register: Register = on => {
   // `/pulse-live answer <which>` sends one of the board's answers instead.
   on('command.run', { command: COMMAND }, async ($, e) => {
     const which = ANSWERS.exec(e.args)
+    // The person has the pane in hand: it is not opened on its own after this.
+    if (which === null) await settle($).catch(() => undefined)
     if (which !== null) {
       if (which[1] === undefined) return { text: USAGE }
       const act = `Typed /${COMMAND} ${e.args.trim()}`
@@ -760,7 +804,11 @@ export const register: Register = on => {
 
   // The person's own close, by the pane's mark or its key: the row comes back.
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE) await show($, 'closed')
+    if (e.id === PANE) {
+      // Not the mod's own unload: a reload keeps what the person did.
+      if (e.origin?.kind !== 'unload') await settle($).catch(() => undefined)
+      await show($, 'closed')
+    }
 
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -780,9 +828,26 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       await update($, isWorking, () => true)
       await record($, 'working')
+      // A pane that no surface drew at the start is shown once one does.
+      await autoOpen($).catch(() => undefined)
     }
 
     return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // Orc's skill loaded in this chat makes it an orc session: the pane opens.
+  on('skill.prompt', async ($, e, next) => {
+    const done = await next(e)
+    // After the skill's own answer: a failure here is this mod's alone.
+    if (isOrcSkill(e.skill, e.pluginName)) {
+      await $.session
+        .id()
+        .then(sessionId => update($, orcSkill, () => sessionId))
+        .then(() => autoOpen($))
+        .catch(() => undefined)
+    }
+
+    return done
   }).catch(($, e, next) => next(e))
 
   // The main conversation's turn end, never a subagent's.

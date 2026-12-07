@@ -88,6 +88,8 @@ export type World = {
   refusals?: number
   /** What the engine says the session is doing, where it says. */
   doing?: 'busy' | 'waiting' | 'idle'
+  /** The agent the session runs as (`--agent`); absent for none. */
+  agent?: string
 }
 
 /**
@@ -120,6 +122,7 @@ export const host = (on: On, given: World = {}) => {
 
     return { text: e.text }
   })
+  on('skill.prompt', (_, e) => ({ text: e.text }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', (_, e) => {
     // A pane newly opened comes to the front; one already open stays put.
@@ -156,6 +159,7 @@ export const host = (on: On, given: World = {}) => {
       isHosted: world.isHosted ?? false,
       // Only a newer engine says whether the session is busy.
       ...(world.doing === undefined ? {} : { state: { status: world.doing } }),
+      ...(world.agent === undefined ? {} : { agentType: world.agent }),
     } as never,
   }))
   on('agent.list', () => ({

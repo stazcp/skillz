@@ -87,6 +87,13 @@ declare module 'claude-code' {
       answered: Shaped<{ key: string; sent?: string; note?: string } | null>
       /** What became of the ask for a board `/pulse-live` made, while the chat has none. */
       asking: string | null
+      /**
+       * The chat whose pane this mod has opened on its own, or whose pane the
+       * person has already opened or closed: it is not opened again for it.
+       */
+      autoOpened: string | null
+      /** The chat in which the orc skill was loaded, which makes it an orc session. */
+      orcSkill: string | null
     }
   }
 }
