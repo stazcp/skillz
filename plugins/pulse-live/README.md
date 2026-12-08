@@ -216,8 +216,13 @@ row, the pane and the record, only while all of these hold:
   call, which this mod watches. Subagents share the chat's id, so the file
   alone cannot say who wrote it: a board left changed by a subagent's call
   of a tool that writes files (Bash, PowerShell, Edit, Write, NotebookEdit)
-  is not this chat's at all, and one the main conversation
-  wrote while such a call ran alongside shows but asks nothing. Pulse 0.6.0
+  is not this chat's at all. The main conversation's pulse call vouches only
+  for the board its own command carries: the file it leaves must say what
+  that call's heredoc says, but for the time and chat id pulse stamps in.
+  Each such call replaces the last one's vouch, so a board anyone else
+  wrote over it, even while that call ran and even an older board of this
+  chat's copied back, shows but asks nothing, and subagents busy with other calls alongside take nothing away
+  (from pulse-live 0.6.3; before, any such call kept the question off). Pulse 0.6.0
   says in its call where it wrote the board, and only the main
   conversation's word for that is taken. Calls of the Skill tool are watched
   too, but only to hear orc's skill load. Calls of every other tool go

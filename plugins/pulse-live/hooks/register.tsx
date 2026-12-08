@@ -485,6 +485,33 @@ const recordOf = (home: string, sessionId: string) => `${home}/.claude/pulse/ses
 const unasked = ({ needsYou: _, ...rest }: Board): Board => rest
 
 /**
+ * The board a pulse call's own command carries: its heredoc's body, read as
+ * the shell reads a quoted one, from the line after the redirect to the line
+ * that is the delimiter alone. Undefined when the command holds no whole one.
+ */
+const boardIn = (command: string) => {
+  const start = PULSE_CALL.exec(command)
+  const body = start === null ? -1 : command.indexOf('\n', start.index)
+  if (start === null || body === -1) return undefined
+  const isTabbed = start[0].startsWith('<<-')
+  const lines = command.slice(body + 1).split('\n')
+  const end = lines.findIndex(line => (isTabbed ? line.replace(/^\t+/, '') : line) === 'PULSE')
+  if (end === -1) return undefined
+
+  return boardOf(lines.slice(0, end).join('\n'))
+}
+
+/**
+ * Whether two boards say the same, setting aside the two fields pulse's call
+ * fills in as it writes (`writtenAt`, `sessionId`).
+ */
+const isSameBoard = (one: Board, other: Board) => {
+  const said = ({ writtenAt: _, sessionId: __, ...rest }: Board) => JSON.stringify(rest)
+
+  return said(one) === said(other)
+}
+
+/**
  * The chat's board, from the text of its file. None when another chat wrote
  * it, or a subagent of this one. Its question only while it is still open:
  * this very text is the one the chat's main conversation was seen writing,
@@ -569,10 +596,6 @@ let learned: { sessionId: string; path?: string } | undefined
 const printedPaths = new Set<string>()
 // This user's id, as `id -u` says.
 let uid: Promise<number | undefined> | undefined
-// Subagent tool calls watched now, and how many have started: a main pulse
-// call that any of them overlapped vouches for nothing.
-let subCalls = 0
-let subSeq = 0
 // Main pulse calls running now, and how many have started: a subagent call
 // that any of them overlapped cannot say who left the board, so marks none.
 let pulseCalls = 0
@@ -1176,11 +1199,14 @@ export const register: Register = on => {
     return done
   })
 
-  // Who wrote the board. The main conversation's own pulse call vouches for
-  // the board it leaves, unless a subagent's call that could write a file
-  // overlapped it; any subagent call that leaves the board changed, with no
-  // main pulse call alongside, marks that board as not this chat's. Subagents
-  // share the chat's id, so the file alone cannot say. A pulse call that says
+  // Who wrote the board. Subagents share the chat's id, so the file alone
+  // cannot say. The main conversation's own pulse call vouches for the board
+  // it leaves only when that is the board its own command carries: a write
+  // by a subagent (or anything else) that lands while it runs leaves a board
+  // the call did not say, and nothing is vouched. So subagent calls running
+  // alongside take nothing away. Any subagent call that leaves the board
+  // changed, with no main pulse call alongside, marks that board as not this
+  // chat's. A pulse call that says
   // where it wrote the board is taken at its word for where, so the file is
   // found wherever its `$TMPDIR` is. And the main conversation's Skill call
   // that loads orc's skill makes the chat an orc session, as `skill.prompt`
@@ -1225,16 +1251,8 @@ export const register: Register = on => {
     // it is read is seen.
     if (isSub) {
       const [isAlone, pulses] = [pulseCalls === 0, pulseSeq]
-      subCalls += 1
-      subSeq += 1
-      let done
-      let before
-      try {
-        before = await look()
-        done = await next(e)
-      } finally {
-        subCalls -= 1
-      }
+      const before = await look()
+      const done = await next(e)
       const { after, isChanged } = await left(done, before)
       // A main pulse call alongside may be what changed it: that call vouches
       // for nothing, so the board shows and asks nothing.
@@ -1248,7 +1266,8 @@ export const register: Register = on => {
 
       return done
     }
-    const [isClear, seq] = [subCalls === 0, subSeq]
+    // The board the call says it writes: the one in its own heredoc.
+    const meant = isText(command) ? boardIn(command) : undefined
     pulseCalls += 1
     pulseSeq += 1
     let done
@@ -1264,9 +1283,17 @@ export const register: Register = on => {
     // Where the chat's board is from now on: the record carries it, for a
     // reload of this mod and for any other reader.
     if (printed !== undefined && isLive) learn(sessionId, printed)
-    if (isClear && isLive && subCalls === 0 && seq === subSeq && isChanged && after !== undefined) {
+    const found = after === undefined ? undefined : boardOf(after)
+    const isMeant = meant !== undefined && found !== undefined && isSameBoard(meant, found)
+    if (isLive) {
+      // The call replaces whatever was vouched before: a board it did not
+      // leave as it said leaves nothing vouched, so an older board copied
+      // back over the file cannot bring that board's question back.
       // Stamped with when the call began: a prompt sent while it ran is later.
-      await update($, vouched, () => ({ sessionId, text: after, at: since })).catch(() => undefined)
+      const text = isChanged && isMeant ? after : undefined
+      await update($, vouched, was =>
+        text !== undefined ? { sessionId, text, at: since } : was?.sessionId === sessionId ? null : was,
+      ).catch(() => undefined)
       void queued($, undefined, sessionId).catch(() => undefined)
     }
 

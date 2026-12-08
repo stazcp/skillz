@@ -80,6 +80,15 @@ export type World = {
   names?: string[]
   /** How long a tool call takes, on the test's clock. */
   callMs?: number
+  /** How long a pulse call runs on once it has written the board (its `mv`, `echo`, `grep`). */
+  tailMs?: number
+  /**
+   * What the next subagent call that is not a pulse call writes over this
+   * chat's board file, `sneakMs` into it: a subagent's own Bash or Write
+   * aimed there.
+   */
+  sneak?: string
+  sneakMs?: number
   /** True for a pulse before 0.5.0, whose call writes the file the worktree's chats share. */
   shareOld?: boolean
   /** What `~/.claude/pulse/boards/<this chat's id>.json` holds; absent for no file. */
@@ -226,7 +235,7 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
     world.next = text
     // A board is written after the prompt it follows, never in the same instant.
     if (clock.now() <= promptedAt) await clock.advance(1)
-    await test$.tool.call({ tool: 'Bash', command: `cat > "$f" <<'PULSE'\n${text ?? ''}\nPULSE` } as never)
+    await test$.tool.call({ tool: 'Bash', command: pulseOf(text) } as never)
   }
   let said: string | undefined
   const byMain = async () => {
@@ -275,17 +284,31 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
 
     return text === undefined ? { deny: 'ENOENT' } : { value: text }
   })
-  // A tool call: the pulse skill's, carrying its heredoc, writes `world.next`.
+  // What this chat's board file holds from now on.
+  const put = (text: string) => {
+    if (world.isTmp === true) world.tmp = text
+    else if (world.status === undefined) world.loose = text
+    else if (world.shareOld === true) world.shared = text
+    else world.board = text
+  }
+  // A tool call: the pulse skill's, carrying its heredoc, writes `world.next`;
+  // a subagent's other call writes `world.sneak`.
   on('tool.call', async (_, e) => {
     const command = (e as { command?: unknown }).command
-    if (world.callMs !== undefined && world.callMs > 0) await clock.sleep(world.callMs)
-    if (typeof command === 'string' && /<<-?\s*['"]?PULSE\b/.test(command) && world.next !== undefined) {
+    const isPulse = typeof command === 'string' && /<<-?\s*['"]?PULSE\b/.test(command)
+    const [callMs, tailMs] = [world.callMs, isPulse ? world.tailMs : undefined]
+    const sneak = !isPulse && e.agentId !== undefined ? world.sneak : undefined
+    if (sneak !== undefined) world.sneak = undefined
+    if (sneak !== undefined) {
+      if (world.sneakMs !== undefined && world.sneakMs > 0) await clock.sleep(world.sneakMs)
+      put(sneak)
+    }
+    if (callMs !== undefined && callMs > 0) await clock.sleep(callMs)
+    if (isPulse && world.next !== undefined) {
       const isTmp = world.isTmp === true
-      if (isTmp) world.tmp = world.next
-      else if (world.status === undefined) world.loose = world.next
-      else if (world.shareOld === true) world.shared = world.next
-      else world.board = world.next
+      put(world.next)
       world.next = undefined
+      if (tailMs !== undefined && tailMs > 0) await clock.sleep(tailMs)
       // Pulse 0.6.0 says where it wrote the board.
       if (isTmp) {
         const stdout = world.printed ?? `pulse-board: ${tmpAtOf()}\n`
@@ -367,5 +390,8 @@ export const host = (test$: Parameters<TestBody>[0], on: On, given: World = {}) 
     prompts,
   }
 }
+
+/** The pulse skill's own Bash call, carrying `text` in its heredoc as the board it writes. */
+export const pulseOf = (text = '') => `cat > "$f" <<'PULSE'\n${text}\nPULSE`
 
 export const REPO = { status: STATUS, pr: JSON.stringify(PR), board: JSON.stringify(BOARD), byMain: true }

@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { BUSY, END, rowOn } from './draw'
 import type { Engine } from './draw'
-import { FILE, GIT_DIR, HOME, SESSION, START, STATUS, TURN, host, tmpOf } from './host'
+import { FILE, GIT_DIR, HOME, SESSION, START, STATUS, TURN, host, pulseOf, tmpOf } from './host'
 
 // Pulse 0.6.0 writes the board under its own `$TMPDIR`, which the sandbox
 // always lets it write, and prints where; this mod's `$TMPDIR` is not the
@@ -20,7 +20,7 @@ const SANDBOXED = { status: STATUS, isTmp: true }
 /** The main conversation's pulse call writing `text`, then the turn ending. */
 const wrote = async ($: Engine, world: { next?: string }, text: string) => {
   world.next = text
-  await $.tool.call({ tool: 'Bash', command: PULSE } as never)
+  await $.tool.call({ tool: 'Bash', command: pulseOf(text) } as never)
   await $.turn.complete(TURN)
 }
 
@@ -105,20 +105,19 @@ test("a subagent's write over the chat's tmp board is not the chat's", async ($,
   expect(await rowOn($)).not.toMatch(QUESTION)
 })
 
-test('a main pulse call overlapped by a subagent call vouches for nothing under tmp either', async ($, on) => {
+test("a main pulse call under tmp asks while a subagent's unrelated call runs alongside", async ($, on) => {
   const { clock, world } = host($, on, SANDBOXED)
   await $.session.start(START)
 
   world.callMs = 2_000
-  const sub = $.tool.call({ tool: 'Bash', command: 'make test', agentId: 'a1' } as never)
-  world.callMs = 0
   world.next = board()
-  await $.tool.call({ tool: 'Bash', command: PULSE } as never)
-  world.callMs = undefined
+  const sub = $.tool.call({ tool: 'Bash', command: 'make test', agentId: 'a1' } as never)
+  const main = $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
   await clock.advance(2_000)
-  await sub
+  await Promise.all([sub, main])
+  world.callMs = undefined
   await $.turn.complete(TURN)
-  expect(await rowOn($)).not.toMatch(QUESTION)
+  expect(await rowOn($)).toMatch(QUESTION)
 })
 
 for (const [what, printed] of [
@@ -257,14 +256,18 @@ test('with no board file known yet, a main pulse call overlapped by a subagent w
   const { clock, world } = host($, on, { ...SANDBOXED, isOldGit: true })
   await $.session.start(START)
 
-  world.callMs = 2_000
-  const sub = $.tool.call({ tool: 'Write', file_path: tmpOf(), content: board(), agentId: 'a1' } as never)
-  world.callMs = 0
+  // The main call writes its board and runs on; the subagent's Write of a
+  // board of its own lands over it before the main call ends.
+  const forged = board({ needsYou: { question: 'Deploy to prod now?', answers: ['yes'] } })
   world.next = board()
-  await $.tool.call({ tool: 'Bash', command: PULSE } as never)
-  world.callMs = undefined
+  world.tailMs = 2_000
+  world.sneak = forged
+  world.sneakMs = 1_000
+  const main = $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
+  const sub = $.tool.call({ tool: 'Write', file_path: tmpOf(), content: forged, agentId: 'a1' } as never)
   await clock.advance(2_000)
-  await sub
+  await Promise.all([main, sub])
+  world.tailMs = undefined
   await $.turn.complete(TURN)
-  expect(await rowOn($)).not.toMatch(QUESTION)
+  expect(await rowOn($)).not.toMatch(/needs you/)
 })
