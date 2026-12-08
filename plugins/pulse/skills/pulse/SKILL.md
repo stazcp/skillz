@@ -19,6 +19,7 @@ its place.
 
 | | # | Item | State |
 |---|---|---|---|
+| ✔ | [#80](https://github.com/acme/shop/pull/80) | Export settings | merged |
 | ◆ | [#81](https://github.com/acme/shop/pull/81) | CSV export | needs you |
 | · | [#82](https://github.com/acme/shop/pull/82) | PDF export | queued |
 | · | [#83](https://github.com/acme/shop/pull/83) | Email delivery | queued |
@@ -38,7 +39,10 @@ Top to bottom:
 
 1. **Title** — a short bold line naming the project or task.
 2. **The queue table** — every unit of work (layer, PR, phase) in order, one
-   row each: symbol, number, name, state in one or two words.
+   row each: symbol, number, name, state in one or two words. A finished unit
+   keeps its row, in its place, for the rest of the session or task: `✔` with
+   its end state, `merged`, `closed` or `done`. A unit abandoned or closed
+   without merging keeps its row too, with state `closed`.
 3. **The active unit's steps table** — one row per step: step name, symbol, a
    fact. Use the steps that are real for this work; build / tests / browser /
    review / PR / merge is the usual set for code. Omit it when nothing is
@@ -73,7 +77,8 @@ Only these.
 - **At most one question** in Needs you. If several things are blocked, ask
   the one that unblocks the most and hold the rest.
 - **Keep it under about 22 lines.** More than six queue items: show the
-  active one, the next two, and `· +N more queued`.
+  open ones first, the active one and the next two, then finished units
+  collapsed into one row `✔ +N done`, then `· +N more queued` for the rest.
 - **Every reference is a link.** Every PR, issue, run or commit in the board
   is a markdown link, e.g. `[#81](https://github.com/<owner>/<repo>/pull/81)`,
   never a bare number.
@@ -115,7 +120,8 @@ b="${TMPDIR:-}"; b="${b%/}"; case "$b" in /*[!/]) ok "$b" || b= ;; *) b= ;; esac
 [ -n "$b" ] || { b="${XDG_CACHE_HOME:-$HOME/.cache}"; b="${b%/}"; case "$b" in /*[!/]) [ -d "$b" ] || { ok "${b%/*}" && mkdir -m 700 "$b"; } 2>/dev/null; ok "$b" || b= ;; *) b= ;; esac; }
 [ -n "$id" ] && [ -n "$b" ] && d="$b/pulse" && { [ -d "$d" ] || mkdir -m 700 "$d"; } && ok "$d" && f="$d/$id.json" && n=$(mktemp "$d/.board.XXXXXX") && sed "s/__NOW__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/; s/__SESSION__/$id/" > "$n" <<'PULSE' && mv -f "$n" "$f" && echo "pulse-board: $f" && r="$HOME/.claude/pulse/sessions/$id.json" && grep -Eq '"pane": *"(full|compact)"' "$r" 2>/dev/null && ! grep -q '"endedAt"' "$r" && echo pane; :
 {"v":1,"sessionId":"__SESSION__","title":"Checkout rework","writtenAt":"__NOW__",
- "units":[{"sym":"◆","ref":"#81","url":"https://github.com/acme/shop/pull/81","name":"CSV export","state":"needs you"},
+ "units":[{"sym":"✔","ref":"#80","url":"https://github.com/acme/shop/pull/80","name":"Export settings","state":"merged"},
+          {"sym":"◆","ref":"#81","url":"https://github.com/acme/shop/pull/81","name":"CSV export","state":"needs you"},
           {"sym":"·","ref":"#82","url":"https://github.com/acme/shop/pull/82","name":"PDF export","state":"queued"},
           {"sym":"·","ref":"#83","url":"https://github.com/acme/shop/pull/83","name":"Email delivery","state":"queued"}],
  "steps":[{"name":"build","sym":"✔","fact":"done"},
@@ -130,6 +136,9 @@ PULSE
 
 - **The board's own fields, nothing more.** `title`; `units`, one entry per
   queue row, with `ref` and `url` only when the row has a number and a link;
+  a collapsed row is a unit like any other, with no `ref` or `url`, e.g.
+  `{"sym":"✔","name":"+3 done","state":"done"}`, and
+  `{"sym":"·","name":"+4 more queued","state":"queued"}` likewise;
   `steps`, one entry per row of the steps table with its fact as plain text,
   `[]` when the board has none; `needsYou`, left out when the board has no
   Needs you line. Same symbols and the same facts as the printed board: the
