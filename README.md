@@ -263,7 +263,9 @@ work: the queue of units, the steps of the active one, and the one decision
 that needs you. Say "status" or "where are we" and it prints too, and it
 reprints on its own when something changes (a step finishes or fails, a PR is
 raised or merged). `✔` only for what it saw pass, no prose above the board,
-and detail only when you ask for a row.
+and detail only when you ask for a row. Finished units stay in the queue as
+`✔` rows with their end state (`merged`, `closed`, `done`); on a long queue
+they collapse into one `✔ +N done` row.
 
 ```text
 ╭─ Report exports ─────────────────────────────────────────╮
