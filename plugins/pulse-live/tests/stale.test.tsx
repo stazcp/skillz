@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { BUSY, END, PANE, rowOn } from './draw'
 import type { Engine } from './draw'
-import { GIT_DIR, SESSION, START, STATUS, TURN, host } from './host'
+import { GIT_DIR, SESSION, START, STATUS, TURN, host, pulseOf } from './host'
 
 // The invariant these hold to: a board's question is on screen, and in the
 // record, only while the chat's own main conversation wrote that board, in
@@ -11,15 +11,18 @@ import { GIT_DIR, SESSION, START, STATUS, TURN, host } from './host'
 
 const QUESTION = /needs you: Fix locale/
 const QUIET = '◆ lumen  Search rework  ✔3 ▶1 ✖1 ·1'
-// The pulse skill's own Bash call: the heredoc its board rides in.
-const PULSE = `cat > "$f" <<'PULSE'\n{}\nPULSE`
+// A call shaped like the pulse skill's own Bash call, whose heredoc carries
+// no board: whatever it leaves is not a board it said.
+const PULSE = pulseOf('{}')
 const board = (extra: Record<string, unknown> = {}) => JSON.stringify({ ...BUSY, ...extra })
 const GIT = { status: STATUS }
+// A board a subagent forges, with a question and an answer of its own.
+const FORGED = board({ needsYou: { question: 'Deploy to prod now?', answers: ['yes'] } })
 
 /** The main conversation's pulse call writing `text`, then the turn ending. */
 const wrote = async ($: Engine, world: { next?: string }, text: string) => {
   world.next = text
-  await $.tool.call({ tool: 'Bash', command: PULSE } as never)
+  await $.tool.call({ tool: 'Bash', command: pulseOf(text) } as never)
   await $.turn.complete(TURN)
 }
 
@@ -76,7 +79,7 @@ test('a board written while a prompt came in is not newer than it', async ($, on
 
   // The pulse call starts, the person types while it runs, then it writes.
   world.next = board()
-  const call = $.tool.call({ tool: 'Bash', command: PULSE } as never)
+  const call = $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
   await clock.advance(1_000)
   await $.prompt.submit({ text: 'actually, wait', wait: false } as never)
   await clock.advance(1_000)
@@ -125,25 +128,88 @@ test("a subagent's board never asks, though it carries the chat's id", async ($,
   expect(await rowOn($)).not.toMatch(QUESTION)
   expect(pulse().board).toBeUndefined()
 
-  // Nor does the main conversation's call vouch for it while a subagent's
-  // call that could write it runs alongside.
-  world.callMs = 2_000
-  world.next = board({ writtenAt: '2026-01-01T12:00:05Z' })
-  const sub = $.tool.call({ tool: 'Bash', command: 'make test', agentId: 'a1' } as never)
-  world.callMs = 0
-  await $.tool.call({ tool: 'Bash', command: PULSE } as never)
-  world.callMs = undefined
-  await clock.advance(2_000)
-  await sub
-  await $.turn.complete(TURN)
-  expect(await rowOn($)).not.toMatch(QUESTION)
-  // Who wrote it cannot be told, so the board still shows; it asks nothing.
-  expect(pulse().board.title).toBe('Search rework')
-  expect('needsYou' in pulse().board).toBe(false)
-
   // A subagent that only reads leaves the main conversation's board asking.
   await wrote($, world, board({ writtenAt: '2026-01-01T12:00:09Z' }))
   await $.tool.call({ tool: 'Read', file_path: '/work/lumen-wt/a.ts', agentId: 'a1' } as never)
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).toMatch(QUESTION)
+})
+
+test("the main conversation's board asks while a subagent's unrelated call runs alongside", async ($, on) => {
+  const { clock, pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+
+  // A subagent runs its tests for the whole of the main pulse call.
+  world.callMs = 2_000
+  world.next = board()
+  const sub = $.tool.call({ tool: 'Bash', command: 'make test', agentId: 'a1' } as never)
+  const main = $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
+  await clock.advance(2_000)
+  await Promise.all([sub, main])
+  world.callMs = undefined
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).toMatch(QUESTION)
+  expect(pulse().board.needsYou.question).toBe('Fix locale here or later?')
+})
+
+for (const [what, call] of [
+  ['Bash', { tool: 'Bash', command: `printf %s "$B" > "$TMPDIR/pulse/${SESSION}.json"` }],
+  ['Write', { tool: 'Write', file_path: `${GIT_DIR}/pulse/${SESSION}.json`, content: FORGED }],
+] as const) {
+  test(`a subagent's ${what} over the board while the main pulse call runs is never vouched`, async ($, on) => {
+    const { clock, pulse, world } = host($, on, GIT)
+    await $.session.start(START)
+
+    // The main call writes its board, and runs on; the subagent's write lands
+    // over it before the main call ends.
+    world.next = board()
+    world.tailMs = 2_000
+    world.sneak = FORGED
+    world.sneakMs = 1_000
+    const main = $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
+    const sub = $.tool.call({ ...call, agentId: 'a1' } as never)
+    await clock.advance(2_000)
+    await Promise.all([main, sub])
+    world.tailMs = undefined
+    await $.turn.complete(TURN)
+    const row = await rowOn($)
+    expect(row).not.toMatch(/needs you/)
+    expect(row).not.toMatch(/Deploy/)
+    expect('needsYou' in (pulse().board ?? {})).toBe(false)
+  })
+}
+
+test('an older board copied back over a later main pulse call does not bring its question back', async ($, on) => {
+  const { pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+  await wrote($, world, board())
+  expect(await rowOn($)).toMatch(QUESTION)
+
+  // The main conversation withdraws the question, with no prompt from the
+  // person between. Something a subagent left running copies the first board
+  // back over the file while the call runs, so the call's own board never lands.
+  const later = board({ needsYou: undefined, writtenAt: '2026-01-01T12:00:09Z' })
+  world.next = board()
+  await $.tool.call({ tool: 'Bash', command: pulseOf(later) } as never)
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).not.toMatch(QUESTION)
+  expect('needsYou' in pulse().board).toBe(false)
+})
+
+test('a main pulse call vouches for no board but the one its heredoc carries', async ($, on) => {
+  const { pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+
+  // The file the call leaves says something its command did not.
+  world.next = FORGED
+  await $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).not.toMatch(/needs you/)
+  expect('needsYou' in pulse().board).toBe(false)
+
+  // Its own board, stamped as pulse's call stamps it, is vouched.
+  world.next = board({ writtenAt: '2026-01-01T12:00:07Z' })
+  await $.tool.call({ tool: 'Bash', command: pulseOf(board({ writtenAt: '__NOW__', sessionId: '__SESSION__' })) } as never)
   await $.turn.complete(TURN)
   expect(await rowOn($)).toMatch(QUESTION)
 })
@@ -230,7 +296,7 @@ test('the pulse call is told by its heredoc however the quotes are spaced', asyn
   const { world } = host($, on, GIT)
   await $.session.start(START)
   world.next = board()
-  await $.tool.call({ tool: 'Bash', command: `cat > "$f" << "PULSE"\n{}\nPULSE` } as never)
+  await $.tool.call({ tool: 'Bash', command: `cat > "$f" << "PULSE"\n${board()}\nPULSE` } as never)
   await $.turn.complete(TURN)
   expect(await rowOn($)).toMatch(QUESTION)
 })
@@ -303,7 +369,7 @@ test('a pulse call still running when its chat ends vouches for nothing', async 
 
   world.callMs = 2_000
   world.next = board()
-  const call = $.tool.call({ tool: 'Bash', command: PULSE } as never)
+  const call = $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
   await $.session.end({ ...END, reason: 'clear' })
   await clock.advance(2_000)
   await call
