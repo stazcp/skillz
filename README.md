@@ -425,6 +425,10 @@ default branch. Remote branches are only offered, and only when the PR merged
 and the repo didn't delete them. A skill that carries a PR to merge can end
 with `/wrap --yes <branch>` once it sees the merge.
 
+Last, it suggests a `/compact` line to run (keep the open items, drop what was
+just wrapped), since the model can't run `/compact` itself. It skips this for
+short conversations and `--yes` chained runs.
+
 The finder is a small Python script, `plugins/wrap/skills/wrap/scripts/wrap.py`
 (`scan` and `apply`), with unit tests in `plugins/wrap/tests`. `git worktree`
 and `gh` may need to run outside a sandbox; wrap says so rather than working
