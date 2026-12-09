@@ -112,6 +112,20 @@ first:
 
 Skip this section when you have nothing to name.
 
+## Compact suggestion
+
+The model can't run `/compact` itself, so after apply (or after the scan when
+nothing was removed), end with one line suggesting the user run Claude Code's
+built-in `/compact` with a focus:
+
+```
+/compact keep: <open items, decisions, paths still needed>; drop: <the PRs/branches/worktrees just wrapped, finished tasks>
+```
+
+Build it only from what the session knows, under ~300 characters, naming items
+by short name; no invented items. Skip it when the conversation is short, and
+in `--yes` chained runs from other skills.
+
 ## 5. Handoff note (`--note`)
 
 With `--note`, write a short note before removing anything:
@@ -157,4 +171,5 @@ the worktree being removed: the current worktree is always kept.
 ## Output
 
 The scan table, one summary line, then either the question (remove these N?)
-or, after `apply`, what was done and kept. No prose above the table.
+or, after `apply`, what was done and kept, then the `/compact` line when it
+applies. No prose above the table.
