@@ -116,7 +116,8 @@ Skip this section when you have nothing to name.
 
 The model can't run `/compact` itself, so after apply (or after the scan when
 nothing was removed), end with one line suggesting the user run Claude Code's
-built-in `/compact` with a focus:
+built-in `/compact` with a focus, in a fenced code block so it copies
+cleanly:
 
 ```
 /compact keep: <open items, decisions, paths still needed>; drop: <the PRs/branches/worktrees just wrapped, finished tasks>
