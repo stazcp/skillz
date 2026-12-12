@@ -85,25 +85,19 @@ const OWN_DIR = /^d....[^w]..[^w].[.@]?$/
 // unheard.
 // Spelled out, so the engine reads the matcher as these tools and no others.
 const WATCHED = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'Skill'] as const
-// Prompts that are not the person's: a question stays open through them. A
-// prompt the engine cannot say is a notice (a channel's, an unclassified one,
-// a follow-up to the person's own act) counts as theirs: closing early is safe.
-const NOT_THEIRS = new Set([
-  'task-notification',
-  'scheduled-trigger',
-  'peer',
-  'peer-send-message',
-  'projects-relay',
-  'coordinator',
-  'observer',
-  'observer-activity',
-])
-/** Whether a prompt is the person's: not a notice, and a plugin's only when sent as theirs. */
+// Prompts the engine says the person sent: their Enter at the prompt, their
+// Remote Control client, the SDK host's own turn (the desktop app's typed
+// prompt), their ping from Slack. Only these, and a plugin's sent as theirs,
+// close a question. Any other prompt, and one with no origin at all (a host's
+// own notice, an unclassified one, a channel's, a follow-up to an act), leaves
+// it open: a question the person must close themselves beats one a notice took.
+const THEIRS = new Set(['composer', 'bridge', 'sdk', 'slack-ping'])
+/** Whether a prompt is the person's: an origin known to be theirs, and not a notice. */
 const isTheirs = (origin: unknown, isMeta: unknown) => {
-  const { kind, asUser } = (origin ?? {}) as { kind?: string; asUser?: boolean }
-  if (isMeta === true || (kind !== undefined && NOT_THEIRS.has(kind))) return false
+  const { kind, asUser } = (origin ?? {}) as { kind?: unknown; asUser?: unknown }
+  if (isMeta === true || typeof kind !== 'string') return false
 
-  return kind !== 'plugin' || asUser === true
+  return THEIRS.has(kind) || (kind === 'plugin' && asUser === true)
 }
 // How many board texts a subagent was seen to write are kept.
 const FOREIGN = 20
@@ -1180,8 +1174,11 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   // The person's prompt, typed or sent from elsewhere as theirs, closes the
-  // board's question: a typed answer is an answer too. Not a notice the
-  // session got (an agent done, a timer), and not `/pulse-live` itself.
+  // board's question: a typed answer is an answer too. Only a prompt known to
+  // be theirs (`isTheirs`): not a notice the session got (an agent done, a
+  // timer, a host's "finished a turn"), not one of no known origin, and not
+  // `/pulse-live` itself. Only such a prompt is the last prompt a board must
+  // be newer than (`prompted`), so a notice neither closes nor stales one.
   on('prompt.submit', async ($, e, next) => {
     const isPerson = isTheirs(e.origin, (e as { isMeta?: unknown }).isMeta)
     if (isPerson && e.command?.name !== COMMAND) {
@@ -1191,6 +1188,8 @@ export const register: Register = on => {
     }
     const done = await next(e)
     // The person's own `/orc:orc`, heard whether or not `skill.prompt` is.
+    // Theirs as `isTheirs` says: one of no known origin, or a channel's,
+    // does not open the pane here (`skill.prompt` still does if it loads).
     const isOrc = e.command !== undefined && isOrcSkill(e.command.name)
     if (isPerson && isOrc && (done as { drop?: unknown }).drop === undefined) {
       await orcLoaded($)
