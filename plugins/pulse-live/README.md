@@ -159,7 +159,10 @@ runs as orc's agent (`claude --agent orc:orchestrator`, which the engine
 reports as the session's agent), or one where orc's skill was loaded
 (`/orc`). The skill is heard loading three ways: the skill's own prompt, the
 main conversation's call of the Skill tool for `orc:orc`, and your own
-`/orc:orc`, so the pane still opens where managed settings put a hook of
+`/orc:orc` (heard only when the engine says it is yours, as for closing a
+question below: from pulse-live 0.6.4 an `/orc:orc` prompt of no known origin,
+or relayed by a channel, does not open it on its own, though the skill's own
+prompt still does if it loads), so the pane still opens where managed settings put a hook of
 their own ahead of this mod's that keeps the first from it. It opens as the
 session starts, or as the skill loads; where no surface draws a pane yet, it
 is shown at the first turn start one does.

@@ -186,6 +186,11 @@ test('a /orc:orc the person did not send opens nothing', async ($, on) => {
     [{ kind: 'plugin', name: 'other' }, undefined],
     [{ kind: 'peer' }, undefined],
     [undefined, true],
+    // Not known to be theirs (pulse-live 0.6.4): no origin, an unclassified
+    // one, a channel's relay.
+    [undefined, undefined],
+    [{ kind: 'unclassified' }, undefined],
+    [{ kind: 'channel', server: 'slack' }, undefined],
   ] as const) {
     await $.prompt.submit({ text: '/orc:orc', command: { name: 'orc:orc', args: '' }, origin, isMeta, wait: false } as never)
   }

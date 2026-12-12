@@ -1188,6 +1188,8 @@ export const register: Register = on => {
     }
     const done = await next(e)
     // The person's own `/orc:orc`, heard whether or not `skill.prompt` is.
+    // Theirs as `isTheirs` says: one of no known origin, or a channel's,
+    // does not open the pane here (`skill.prompt` still does if it loads).
     const isOrc = e.command !== undefined && isOrcSkill(e.command.name)
     if (isPerson && isOrc && (done as { drop?: unknown }).drop === undefined) {
       await orcLoaded($)
