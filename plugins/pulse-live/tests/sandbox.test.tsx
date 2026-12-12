@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { BUSY, END, rowOn } from './draw'
+import { BUSY, END, TYPED, rowOn } from './draw'
 import type { Engine } from './draw'
 import { FILE, GIT_DIR, HOME, SESSION, START, STATUS, TURN, host, pulseOf, tmpOf } from './host'
 
@@ -53,7 +53,7 @@ test('a typed answer closes a question written under tmp, and a reload does not 
   await $.session.start(START)
   await wrote($, world, board())
   await clock.advance(1_000)
-  await $.prompt.submit({ text: 'later', wait: false } as never)
+  await $.prompt.submit({ text: 'later', origin: TYPED, wait: false } as never)
   await $.turn.complete(TURN)
   expect(await rowOn($)).toBe(QUIET)
   expect('needsYou' in pulse().board).toBe(false)

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { BUSY, END, PANE, rowOn } from './draw'
+import { BUSY, END, PANE, TYPED, rowOn } from './draw'
 import type { Engine } from './draw'
 import { GIT_DIR, SESSION, START, STATUS, TURN, host, pulseOf } from './host'
 
@@ -43,7 +43,7 @@ test('a typed answer closes the question, at once and in the record', async ($, 
 
   // The person types their answer in the chat: no button, no command.
   await clock.advance(1_000)
-  await $.prompt.submit({ text: 'later', wait: false } as never)
+  await $.prompt.submit({ text: 'later', origin: TYPED, wait: false } as never)
   expect(await rowOn($)).toBe(QUIET)
   await clock.settle()
   expect('needsYou' in pulse().board).toBe(false)
@@ -81,7 +81,7 @@ test('a board written while a prompt came in is not newer than it', async ($, on
   world.next = board()
   const call = $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
   await clock.advance(1_000)
-  await $.prompt.submit({ text: 'actually, wait', wait: false } as never)
+  await $.prompt.submit({ text: 'actually, wait', origin: TYPED, wait: false } as never)
   await clock.advance(1_000)
   await call
   await $.turn.complete(TURN)
@@ -107,7 +107,7 @@ test('a chat that comes back to a worktree does not get its old question back', 
   // The person goes on with other work, then comes back to this worktree:
   // the board file is as it was, and the mod reloads along the way.
   await clock.advance(60_000)
-  await $.prompt.submit({ text: 'look at the other repo', wait: false } as never)
+  await $.prompt.submit({ text: 'look at the other repo', origin: TYPED, wait: false } as never)
   await $.turn.complete(TURN)
   await $.session.start(START)
   await clock.advance(60_000)
@@ -275,7 +275,7 @@ test('a chat left and resumed in the same process does not ask again', async ($,
   world.sessionId = 's-0002'
   world.board = undefined
   await clock.advance(1_000)
-  await $.prompt.submit({ text: 'something else', wait: false } as never)
+  await $.prompt.submit({ text: 'something else', origin: TYPED, wait: false } as never)
   await $.turn.complete(TURN)
 
   // Then /resume back to the first chat: its board is from before the resume.
@@ -323,6 +323,86 @@ test('a prompt that is not the person\'s leaves the question open', async ($, on
   // The person's own words close it, sent by a plugin as theirs too.
   await $.prompt.submit({ text: 'later', origin: { kind: 'plugin', name: 'other', asUser: true }, wait: false } as never)
   expect(await rowOn($)).not.toMatch(QUESTION)
+})
+
+// A host's own notice, as the desktop app's "The session ... finished a
+// turn": the transcript marks it `host_synthetic`, and the hook is told no
+// origin it can name.
+const NOTICES = [
+  { text: 'The session you started finished a turn.', turnOrigin: 'host_synthetic' },
+  { text: 'a notice', origin: undefined },
+  { text: 'a notice', origin: { kind: 'unclassified' } },
+  { text: 'a notice', origin: { kind: 'auto-continuation' } },
+  { text: 'a notice', origin: { kind: 'channel', server: 'slack' } },
+  { text: 'a notice', origin: { kind: 'someday-new' } },
+]
+
+test("a notice with no origin the engine names as the person's leaves the question open, in the record too", async ($, on) => {
+  const { clock, pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+  await wrote($, world, board())
+
+  for (const notice of NOTICES) {
+    await clock.advance(1_000)
+    await $.prompt.submit({ ...notice, wait: false } as never)
+    await clock.settle()
+    expect(await rowOn($)).toMatch(QUESTION)
+    expect(pulse().board.needsYou.question).toBe('Fix locale here or later?')
+  }
+  // Nor is it a prompt the board must be newer than: the turn it starts
+  // ends with the question still up.
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).toMatch(QUESTION)
+
+  // The person's typed reply closes it.
+  await clock.advance(1_000)
+  await $.prompt.submit({ text: 'later', origin: TYPED, wait: false } as never)
+  expect(await rowOn($)).not.toMatch(QUESTION)
+  await clock.settle()
+  expect('needsYou' in pulse().board).toBe(false)
+})
+
+for (const origin of [TYPED, { kind: 'bridge' }, { kind: 'sdk' }, { kind: 'slack-ping' }]) {
+  test(`a prompt of the person's (${origin.kind}) closes the question`, async ($, on) => {
+    const { clock, world } = host($, on, GIT)
+    await $.session.start(START)
+    await wrote($, world, board())
+    await clock.advance(1_000)
+    await $.prompt.submit({ text: 'later', origin, wait: false } as never)
+    expect(await rowOn($)).not.toMatch(QUESTION)
+  })
+}
+
+test('a board written while a notice came in still asks', async ($, on) => {
+  const { clock, world } = host($, on, { ...GIT, callMs: 2_000 })
+  await $.session.start(START)
+
+  world.next = board()
+  const call = $.tool.call({ tool: 'Bash', command: pulseOf(board()) } as never)
+  await clock.advance(1_000)
+  await $.prompt.submit({ ...NOTICES[0], wait: false } as never)
+  await clock.advance(1_000)
+  await call
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).toMatch(QUESTION)
+})
+
+test("a typed prompt after the board still hides that board's question once it is read again", async ($, on) => {
+  const { clock, pulse, world } = host($, on, GIT)
+  await $.session.start(START)
+  await wrote($, world, board())
+  await clock.advance(1_000)
+  await $.prompt.submit({ ...NOTICES[0], wait: false } as never)
+  await clock.advance(1_000)
+  await $.prompt.submit({ text: 'later', origin: TYPED, wait: false } as never)
+
+  // The mod reloads and reads the same board again: it is older than the
+  // typed prompt, so it asks nothing.
+  await $.session.start(START)
+  await clock.advance(1_000)
+  await $.turn.complete(TURN)
+  expect(await rowOn($)).not.toMatch(QUESTION)
+  expect('needsYou' in pulse().board).toBe(false)
 })
 
 test("a subagent's board stays out after the chat is left and resumed", async ($, on) => {

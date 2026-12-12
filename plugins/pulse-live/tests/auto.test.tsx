@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { END, command, rowOn } from './draw'
+import { END, TYPED, command, rowOn } from './draw'
 import { REPO, START, TURN, host } from './host'
 
 // An orc session opens the pane on its own, once per chat; any other session
@@ -169,11 +169,11 @@ test("orc's skill loaded by the Skill tool opens the pane, with skill.prompt nev
 test("the person's own /orc:orc opens the pane, with skill.prompt never heard", async ($, on) => {
   const { clock, panes, pulse } = host($, on, REPO)
   await $.session.start(START)
-  await $.prompt.submit({ text: '/review', command: { name: 'review', args: '' }, wait: false } as never)
+  await $.prompt.submit({ text: '/review', command: { name: 'review', args: '' }, origin: TYPED, wait: false } as never)
   await clock.settle()
   expect([...panes]).toEqual([])
 
-  await $.prompt.submit({ text: '/orc:orc', command: { name: 'orc:orc', args: '' }, wait: false } as never)
+  await $.prompt.submit({ text: '/orc:orc', command: { name: 'orc:orc', args: '' }, origin: TYPED, wait: false } as never)
   await clock.settle()
   expect([...panes]).toEqual(['pulse-live'])
   expect(pulse().pane).toBe('full')

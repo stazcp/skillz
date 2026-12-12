@@ -230,12 +230,16 @@ row, the pane and the record, only while all of these hold:
   are; a board one of those leaves shows, asking nothing;
 - it was written after your last prompt. Any prompt of yours closes it:
   typed in the chat, pressed on a button, or sent with `/pulse-live answer`.
-  A notice the session gets (an agent done, a timer, another session's
-  message, another plugin's message not sent as yours) does not, and neither
-  does `/pulse-live` itself. A prompt the engine cannot say is a notice (a
-  message an MCP channel relays, a follow-up to your own action, one it
-  cannot place) counts as yours: a question closed early is safer than a
-  stale one left up.
+  Only a prompt the engine says is yours counts: your Enter at the prompt,
+  your Remote Control client, the SDK host's own turn (the desktop app's),
+  your ping from Slack, or another plugin's message sent as yours. Anything
+  else does not, and is not a last prompt a board must be newer than either:
+  a notice the session gets (an agent done, a timer, another session's
+  message, the desktop app's "finished a turn"), a message an MCP channel
+  relays, a follow-up to your own action, a prompt with no origin the engine
+  can place, and `/pulse-live` itself (from pulse-live 0.6.4; before, a
+  prompt the engine could not place counted as yours, so such a notice
+  closed the question).
 
 Anything else shows the board with no question: a board from before a
 resume, or from before a reload of Claude Code, a chat back in a worktree it

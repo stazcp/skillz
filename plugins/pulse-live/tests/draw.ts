@@ -31,6 +31,8 @@ export const PANE = {
     view: {},
   },
 } as const
+// A prompt the person typed and sent with Enter, as the engine stamps it.
+export const TYPED = { kind: 'composer' } as const
 export const RUN = {
   origin: { kind: 'composer' },
   presentation: { isFullscreen: true, columns: 100 },
