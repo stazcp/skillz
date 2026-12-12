@@ -50,6 +50,15 @@ need() { command -v "$1" >/dev/null 2>&1 || { echo "error: $1 not found on PATH"
 need jq
 [ "$DRY" = 1 ] || need claude
 
+# On macOS /usr/bin/git (and python3) is an xcrun shim that writes a cache under
+# the user temp dir, which the eval sandbox denies, so git never runs in a case.
+# Put the real toolchain's bin directory first; the eval runs inherit PATH.
+if [ "$(command -v git)" = /usr/bin/git ] && command -v xcrun >/dev/null 2>&1; then
+  if REAL_GIT="$(xcrun --find git 2>/dev/null)" && [ -x "$REAL_GIT" ]; then
+    export PATH="$(dirname "$REAL_GIT"):$PATH"
+  fi
+fi
+
 # ---------- which plugins ----------
 ALL_PLUGINS=()
 for d in plugins/*/; do

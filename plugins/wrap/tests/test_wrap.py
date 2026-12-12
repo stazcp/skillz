@@ -259,6 +259,71 @@ class WrapTest(unittest.TestCase):
         self.wrap("apply")  # no --delete-remote: the remote branch stays
         self.assertIn("feat/kept-remote", self.git(self.bare, "branch", "--list"))
 
+    def orphan(self, branch, state="MERGED"):
+        """A shipped branch whose local branch and worktree are gone but whose remote branch stays."""
+        wt, head = self.shipped_branch(branch, state=state, delete_remote=False)
+        self.git(self.repo, "worktree", "remove", str(wt))
+        self.git(self.repo, "branch", "-D", branch)
+        return head
+
+    def remote_has(self, branch):
+        return branch in self.git(self.bare, "branch", "--list", branch)
+
+    def test_orphaned_remote_branch_of_merged_pr_is_deleted_only_with_delete_remote(self):
+        # An earlier apply removed the local branch; origin/feat/x is still the PR's head.
+        self.orphan("feat/x")
+        row = self.scan("--branch", "feat/x")["feat/x"]
+        self.assertEqual((row["action"], row["kind"]), ("delete-remote", "remove"))
+        self.assertTrue(row["remote_only"])
+        self.assertIn("still exists", row.get("remote_offer", ""))
+        self.assertIn("feat/x", self.wrap("scan", "--branch", "feat/x").stdout)
+        p = self.wrap("apply", "--branch", "feat/x")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("--delete-remote", p.stdout)  # says why it kept it, not just the header
+        self.assertTrue(self.remote_has("feat/x"))
+        p = self.wrap("apply", "--branch", "feat/x", "--delete-remote")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("git push origin --delete feat/x", p.stdout)
+        self.assertFalse(self.remote_has("feat/x"))
+
+    def test_orphaned_remote_branch_is_kept_unless_merged_and_unchanged(self):
+        self.orphan("feat/open", state="OPEN")
+        self.orphan("feat/closed", state="CLOSED")
+        self.orphan("feat/moved")
+        other = self.worktree("other", base="origin/feat/moved")
+        self.commit(other, "late.txt", "late\n", "pushed after the merge")
+        self.git(other, "push", "-q", "origin", "HEAD:feat/moved")
+        names = ["feat/open", "feat/closed", "feat/moved"]
+        args = [a for n in names for a in ("--branch", n)]
+        rows = self.scan(*args)
+        self.assertIn("PR #7 is open", rows["feat/open"]["reason"])
+        self.assertIn("closed without merging", rows["feat/closed"]["reason"])
+        self.assertIn("not PR #7's last head", rows["feat/moved"]["reason"])
+        for n in names:
+            self.assertEqual((rows[n]["action"], rows[n]["kind"]), ("keep", "safety"), n)
+            self.assertNotIn("remote_offer", rows[n])
+        p = self.wrap("apply", *args, "--delete-remote")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for n in names:
+            self.assertTrue(self.remote_has(n), n)
+        self.env["FAKE_GH_FAIL"] = "1"
+        self.orphan("feat/x")
+        row = self.scan("--branch", "feat/x")["feat/x"]
+        self.assertEqual((row["action"], row["kind"]), ("keep", "safety"))
+        self.assertIn("PR state unknown", row["reason"])
+        self.wrap("apply", "--branch", "feat/x", "--delete-remote")
+        self.assertTrue(self.remote_has("feat/x"))
+
+    def test_remote_delete_refuses_a_branch_that_moved_since_the_fetch(self):
+        self.orphan("feat/x")
+        self.scan("--branch", "feat/x")  # fetches
+        main = self.git(self.repo, "rev-parse", "origin/main")
+        self.git(self.bare, "update-ref", "refs/heads/feat/x", main)  # moves on the remote only
+        p = self.wrap("apply", "--no-fetch", "--branch", "feat/x", "--delete-remote")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("FAILED", p.stdout)
+        self.assertTrue(self.remote_has("feat/x"))
+
     def test_branch_filter_limits_scan_and_apply(self):
         wt_a, _ = self.shipped_branch("feat/a")
         wt_b, _ = self.shipped_branch("feat/b")
