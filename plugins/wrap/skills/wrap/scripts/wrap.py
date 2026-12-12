@@ -7,12 +7,16 @@
 
 scan is read-only apart from `git fetch --prune`. It prints one row per local
 branch and per worktree with no branch: the PR and its state, the action
-(remove-worktree+branch, remove-branch, prune, keep) and the reason.
+(remove-worktree+branch, remove-branch, prune, delete-remote, keep) and the
+reason. A --branch B with no local branch but a remote one gets a remote-only
+row: delete-remote when B's PR merged and the remote tip is still its head,
+otherwise keep.
 
 apply scans again, so every check runs on the state as it is now, then acts
 only on rows whose action is not keep: `git worktree remove` (never --force),
 `git branch -D`, `git worktree prune`. With --delete-remote it also deletes
-remote branches whose PR merged and whose tip is still the PR's head.
+remote branches whose PR merged and whose tip is still the PR's head, with a
+lease on that tip so a branch that moved since the fetch is left alone.
 
 Scope: the repo containing the current directory; PATHs name other repos, or
 directories to search for repos (two levels deep); --all searches DIR, by
@@ -40,6 +44,7 @@ KEEP = "keep"
 REMOVE_WT = "remove-worktree+branch"
 REMOVE_BRANCH = "remove-branch"
 PRUNE = "prune"
+DELETE_REMOTE = "delete-remote"
 
 IN_PROGRESS = {
     "rebase-merge": "a rebase",
@@ -329,6 +334,32 @@ def decide(f):
     return (REMOVE_WT if wt else REMOVE_BRANCH), "remove", why
 
 
+def decide_remote_only(f):
+    """Decision for a branch that exists only on the remote. Returns (action, kind, reason).
+
+    Deletable only when its PR merged and the remote tip is still that PR's head; anything
+    else could be work that lives nowhere else, so it stays.
+    """
+    pr = f.get("pr")
+    ref = f"{f['remote']}/{f['branch']}"
+    if f.get("is_default"):
+        return KEEP, "safety", "default branch"
+    if pr == "unknown":
+        return KEEP, "safety", f"no local branch; {ref} kept, PR state unknown"
+    if pr == "n/a":
+        return KEEP, "safety", f"no local branch; {ref} kept, the remote is not on GitHub so no PR to check"
+    if not isinstance(pr, dict):
+        return KEEP, "safety", f"no local branch; {ref} kept, no PR for it"
+    pr_ref = f"PR #{pr['number']}"
+    if pr["state"] == "OPEN":
+        return KEEP, "safety", f"{pr_ref} is open"
+    if pr["state"] != "MERGED":
+        return KEEP, "safety", f"{pr_ref} closed without merging; {ref} may hold its only copy"
+    if f.get("remote_tip") != pr.get("headRefOid"):
+        return KEEP, "safety", f"{pr_ref} merged, but {ref}'s tip is not {pr_ref}'s last head (pushed to since?)"
+    return DELETE_REMOTE, "remove", f"{pr_ref} merged; its local branch is already gone"
+
+
 def remote_offer(f):
     pr = f.get("pr")
     if isinstance(pr, dict) and pr["state"] == "MERGED" and f.get("remote_tip") and f["remote_tip"] == pr.get("headRefOid"):
@@ -385,15 +416,22 @@ def scan_repo(repo, cwd, fetch=True, only=None, use_gh=True):
         if only and name not in only:
             continue
         branches.append({"branch": name, "tip": tip, "upstream": upstream or None, "upstream_gone": track == "[gone]"})
+    remote_only = []
     if only:
         missing = set(only) - {b["branch"] for b in branches}
         for m in sorted(missing):
-            warnings.append(f"no local branch named {m}")
+            rc, out, _ = (git(primary, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{m}", check=False)
+                          if remote else (1, "", ""))
+            if rc == 0:
+                # Its local branch is gone (an earlier apply, say) but the remote one is not.
+                remote_only.append({"branch": m, "tip": out.strip()})
+            else:
+                warnings.append(f"no local or remote branch named {m}")
 
     gh = github_repo(primary, remote) if use_gh else None
     prs = {}
     if gh:
-        names = [b["branch"] for b in branches if b["branch"] != default]
+        names = [b["branch"] for b in branches + remote_only if b["branch"] != default]
         with ThreadPoolExecutor(max_workers=8) as ex:
             results = dict(zip(names, ex.map(lambda n: gh_prs(gh, n, primary), names)))
         errors = {e for _, e in results.values() if e}
@@ -465,9 +503,31 @@ def scan_repo(repo, cwd, fetch=True, only=None, use_gh=True):
             offer = remote_offer(f)
             if offer:
                 row["remote_offer"] = offer
+                row["remote_tip"] = f["remote_tip"]
             st = (f.get("worktree") or {}).get("state") or {}
             if st.get("ignored"):
                 row["drops_ignored"] = st["ignored"][:8]
+        rows.append(row)
+
+    for b in remote_only:
+        name, tip = b["branch"], b["tip"]
+        f = {"branch": name, "remote": remote, "remote_tip": tip, "is_default": name == default}
+        if f["is_default"]:
+            f["pr"] = None
+        elif gh:
+            got, err = prs.get(name, (None, "not queried"))
+            f["pr"] = "unknown" if got is None else choose_pr(got, tip)
+        else:
+            f["pr"] = "unknown" if not use_gh else "n/a"
+        action, kind, reason = decide_remote_only(f)
+        pr = f["pr"]
+        row = {"path": None, "branch": name, "remote_only": True,
+               "pr": ({"number": pr["number"], "state": pr["state"], "url": pr.get("url")}
+                      if isinstance(pr, dict) else pr),
+               "action": action, "kind": kind, "reason": reason}
+        if action != KEEP:
+            row["remote_offer"] = f"{remote}/{name} still exists"
+            row["remote_tip"] = tip
         rows.append(row)
 
     if any(r.get("stale_worktree") for r in rows) and not any(r["action"] == PRUNE for r in rows):
@@ -481,9 +541,17 @@ def scan_repo(repo, cwd, fetch=True, only=None, use_gh=True):
 
 # ---------- apply ----------
 
+def delete_remote_branch(result, r):
+    """Delete the remote branch only if it is still at the tip the scan saw (and checked)."""
+    remote, branch = result["remote"], r["branch"]
+    rc, _, err = git(result["primary"], "push", f"--force-with-lease=refs/heads/{branch}:{r['remote_tip']}",
+                     remote, "--delete", branch, check=False, timeout=120)
+    return {"step": f"git push {remote} --delete {branch}", "error": err.strip() or None}, rc == 0
+
+
 def apply_repo(result, delete_remote=False):
     primary = result["primary"]
-    done, failed = [], []
+    done, failed, skipped = [], [], []
     pruned = False
     # Prune first: a branch whose worktree directory is gone is still "checked out" until then.
     for r in sorted(result["rows"], key=lambda r: r["action"] != PRUNE):
@@ -494,6 +562,14 @@ def apply_repo(result, delete_remote=False):
                 rc, _, err = git(primary, "worktree", "prune", check=False)
                 (done if rc == 0 else failed).append({"step": "git worktree prune", "error": err.strip() or None})
                 pruned = True
+            continue
+        if r["action"] == DELETE_REMOTE:
+            if not delete_remote:
+                skipped.append({"branch": r["branch"], "path": None,
+                                "reason": f"{r['remote_offer']}; deleted only with --delete-remote"})
+                continue
+            step, good = delete_remote_branch(result, r)
+            (done if good else failed).append(step)
             continue
         if r["action"] == REMOVE_WT:
             rc, _, err = git(primary, "worktree", "remove", r["path"], check=False)
@@ -507,10 +583,9 @@ def apply_repo(result, delete_remote=False):
             continue
         done.append({"step": f"git branch -D {r['branch']}"})
         if delete_remote and r.get("remote_offer"):
-            rc, _, err = git(primary, "push", result["remote"], "--delete", r["branch"], check=False, timeout=120)
-            step = f"git push {result['remote']} --delete {r['branch']}"
-            (done if rc == 0 else failed).append({"step": step, "error": err.strip() or None})
-    return done, failed
+            step, good = delete_remote_branch(result, r)
+            (done if good else failed).append(step)
+    return done, failed, skipped
 
 
 # ---------- output ----------
@@ -535,6 +610,8 @@ def text_report(results, all_rows=False):
             cells = []
             for r in shown:
                 target = r["branch"] or "(no branch)"
+                if r.get("remote_only"):
+                    target = f"{res['remote']}/{target} (remote only)"
                 if r["path"]:
                     target = f"{tilde(r['path'])} [{target}]"
                 extra = []
@@ -631,10 +708,11 @@ def main(argv=None):
     rc = 0
     report = []
     for res in results:
-        done, failed = apply_repo(res, a.delete_remote)
+        done, failed, skipped = apply_repo(res, a.delete_remote)
         kept = [r for r in res["rows"] if r["action"] == KEEP]
-        report.append({"repo": res["repo"], "done": done, "failed": failed,
-                       "kept": [{"branch": r["branch"], "path": r["path"], "reason": r["reason"]} for r in kept]})
+        report.append({"repo": res["repo"], "warnings": res["warnings"], "done": done, "failed": failed,
+                       "kept": [{"branch": r["branch"], "path": r["path"], "reason": r["reason"]} for r in kept]
+                       + skipped})
         rc = 1 if failed else rc
     if a.json:
         json.dump({"repos": report}, sys.stdout, indent=2)
@@ -642,6 +720,8 @@ def main(argv=None):
     else:
         for r in report:
             print(r["repo"])
+            for w in r["warnings"]:
+                print(f"  ! {w}")
             for d in r["done"]:
                 print(f"  done    {d['step']}")
             for d in r["failed"]:

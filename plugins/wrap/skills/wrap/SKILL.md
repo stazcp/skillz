@@ -80,11 +80,12 @@ any that look hand-made, such as a `.env.local`.
 
 ## 3. Remove
 
-Without `--yes`, ask once: remove the rows marked for removal? On yes, or
-straight away with `--yes`:
+Without `--yes`, ask once: remove the rows marked for removal? When rows
+offer a remote branch (below), ask about those in the same question, so the
+user answers both at once. On yes, or straight away with `--yes`:
 
 ```bash
-python3 <skill-dir>/scripts/wrap.py apply [same scope and --branch as the scan]
+python3 <skill-dir>/scripts/wrap.py apply [same scope and --branch as the scan] [--delete-remote]
 ```
 
 `apply` scans again, so every check runs on the state as it is at that moment,
@@ -95,9 +96,15 @@ force.
 
 **Remote branches are never deleted by default.** A row says `remote:
 origin/<branch> still exists` only when the PR merged, the repo did not
-auto-delete the branch and the remote tip is still the PR's head. Offer to
-delete those separately; on an explicit yes, rerun `apply` with
-`--delete-remote`.
+auto-delete the branch and the remote tip is still the PR's head. Pass
+`--delete-remote` only on an explicit yes to deleting them (or when the user
+passed it); `--yes` alone never deletes a remote branch. The delete is leased
+to the tip the scan checked, so a branch pushed to since then stays.
+
+A branch whose local copy is already gone but whose remote branch is not (an
+earlier `apply` ran without `--delete-remote`) shows only when named:
+`--branch <branch>` gives an `origin/<branch> (remote only)` row, marked
+`delete-remote` under the same rule and kept, with the reason, otherwise.
 
 ## 4. Task leftovers
 

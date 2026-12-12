@@ -421,8 +421,10 @@ comes from `gh`, so squash merges count. It prints a dry-run table first
 Kept every time, with the reason: a worktree with uncommitted or untracked
 changes, a branch with commits on no remote or after its PR's last head, a
 branch with an open PR, the primary worktree, the current branch and the
-default branch. Remote branches are only offered, and only when the PR merged
-and the repo didn't delete them. A skill that carries a PR to merge can end
+default branch. Remote branches are only offered, and only when the PR merged,
+the repo didn't delete them and the tip is still the PR's head; wrap asks about
+them in the same question as the local cleanup. A remote branch left behind
+after its local branch went shows with `/wrap <branch>`. A skill that carries a PR to merge can end
 with `/wrap --yes <branch>` once it sees the merge.
 
 Last, it suggests a `/compact` line to run (keep the open items, drop what was
